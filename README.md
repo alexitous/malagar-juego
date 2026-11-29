@@ -1,0 +1,41 @@
+# Malagar — juego de acción tipo Diablo (three.js)
+
+Juego: https://alexitous.github.io/malagar-juego/
+
+Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco hechizos de fuego.
+
+## Hechizos
+1. **Bola de fuego**: impacta en el punto elegido y deja un cráter ardiendo.
+2. **Muro de fuego**: avanza en la dirección de lanzamiento y deja un rastro de llamas.
+3. **Tornado de fuego**: avanza en zigzag y atrae a los enemigos cercanos.
+4. **Hidra de fuego**: aparece en el punto elegido, dura 30 s y sus tres cabezas disparan bolas de fuego.
+5. **Lluvia de meteoritos**: 14 meteoritos caen sobre la zona elegida.
+
+## Controles
+- **Móvil**: joystick en la parte inferior izquierda; toca un hechizo y luego el suelo para lanzarlo.
+- **PC**: clic izquierdo para moverte (o WASD), teclas 1–5 para lanzar hacia el cursor, clic derecho o Espacio para el hechizo seleccionado.
+
+## Mapa de archivos
+- `src/sim.ts`: simulación pura (jugador, enemigos, hechizos, daño). Sin three ni DOM.
+- `src/sim.test.ts`: pruebas de cada hechizo y de las reglas.
+- `src/view.ts`: escena, personaje con animación por huesos, enemigos y efectos.
+- `src/fx.ts`: partículas, calcos del suelo y materiales de fuego.
+- `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
+- `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
+- `public/malagar.glb`, `public/sword.glb`: modelo y espada.
+
+## Desarrollo
+```
+npm ci
+npm test          # lógica
+npm run build
+npm run shot      # prueba de humo sobre dist/ (o `node tools/shot.mjs https://…/` contra la web)
+```
+
+## Para agentes
+- `?capture` detiene el reloj y desactiva las oleadas; `?shot` oculta la interfaz; `?seed=N` fija la semilla.
+- `window.lab`: `ready`, `step(dt, n, render)`, `cast(i, x, z)`, `move(x, z)`, `spawn(kind, x, z, hp)`,
+  `reset(seed, oleadas)`, `select(i)`, `screen(x, z)`, `ground(cx, cy)`, `state()`.
+- Presupuestos: 5000 partículas en un solo `Points`, 320 calcos, 48 enemigos por tipo, menos de 40 llamadas de dibujo.
+  No subirlos sin medir en un móvil real.
+- Los valores de daño, coste y duración están en `SPELLS` y en `Sim.cast` (`src/sim.ts`).

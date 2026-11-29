@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import { ARENA_R, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, SPELLS, Sim, makePillars, tri } from './sim';
+
+const DT = 1 / 60;
+function mk(): Sim {
+  const s = new Sim(7);
+  s.autoSpawn = false;
+  s.pillars = [];
+  return s;
+}
+function run(s: Sim, seconds: number, each?: () => void): void {
+  for (let i = 0; i < Math.round(seconds / DT); i++) { s.step(DT); each?.(); }
+}
+
+describe('bola de fuego', () => {
+  it('impacta en la zona elegida, daña y deja un cráter ardiendo', () => {
+    const s = mk();
+    const e = s.spawnEnemy(1, 0, 10, 1000);
+    expect(s.cast(0, 0, 10)).toBe(true);
+    run(s, 1.5);
+    const ev = s.drainEvents().filter((x) => x.type === 'explosion');
+    expect(ev).toHaveLength(1);
+    expect(Math.hypot((ev[0] as any).x - 0, (ev[0] as any).z - 10)).toBeLessThan(0.01);
+    const crater = s.zones.find((z) => z.kind === 'crater');
+    expect(crater).toBeTruthy();
+    expect(Math.hypot(crater!.ax, crater!.az - 10)).toBeLessThan(0.01);
+    const afterBlast = e.hp;
+    expect(afterBlast).toBeLessThan(1000);
+    e.x = 0; e.z = 10; // lo mantenemos dentro del cráter
+    run(s, 1, () => { e.x = 0; e.z = 10; });
+    expect(e.hp).toBeLessThan(afterBlast - 5);
+    run(s, 8);
+    expect(s.zones.find((z) => z.kind === 'crater')).toBeUndefined();
+  });
+});
+
+describe('muro de fuego', () => {
+  it('avanza en la dirección de lanzamiento y deja rastro de llamas', () => {
+    const s = mk();
+    const e = s.spawnEnemy(1, 0, 8, 1000);
+    expect(s.cast(1, 0, 5)).toBe(true);
+    const w = s.walls[0];
+    expect(w.dx).toBeCloseTo(0); expect(w.dz).toBeCloseTo(1);
+    let last = w.z, trailMid = 0;
+    run(s, 1, () => { expect(w.z).toBeGreaterThanOrEqual(last); last = w.z; e.x = 0; e.z = 8; });
+    trailMid = s.zones.filter((z) => z.kind === 'trail').length;
+    expect(trailMid).toBeGreaterThan(3);
+    run(s, 0.8, () => { e.x = 0; e.z = 8; });
+    const trail = s.zones.filter((z) => z.kind === 'trail');
+    expect(trail.length).toBeGreaterThan(trailMid);
+    // el rastro queda detrás del muro, a lo ancho
+    for (const z of trail) { expect(z.az).toBeLessThanOrEqual(last + 7); expect(Math.abs(z.ax - z.bx)).toBeCloseTo(6.4); }
+    expect(e.hp).toBeLessThan(1000);
+    run(s, 2);
+    expect(s.walls).toHaveLength(0);
+  });
+});
+
+describe('tornado de fuego', () => {
+  it('avanza haciendo zigzag', () => {
+    expect(tri(0)).toBeCloseTo(0); expect(tri(0.25)).toBeCloseTo(1); expect(tri(0.75)).toBeCloseTo(-1);
+    const s = mk();
+    expect(s.cast(2, 0, 5)).toBe(true);
+    const t = s.tornados[0];
+    let minX = 0, maxX = 0, lastZ = t.z, flips = 0, prevSign = 0;
+    let prevX = t.x;
+    run(s, 6, () => {
+      if (!s.tornados.length) return;
+      minX = Math.min(minX, t.x); maxX = Math.max(maxX, t.x);
+      expect(t.z).toBeGreaterThanOrEqual(lastZ); lastZ = t.z;
+      const sign = Math.sign(t.x - prevX);
+      if (sign !== 0 && prevSign !== 0 && sign !== prevSign) flips++;
+      if (sign !== 0) prevSign = sign;
+      prevX = t.x;
+    });
+    expect(maxX).toBeGreaterThan(2.5);
+    expect(minX).toBeLessThan(-2.5);
+    expect(flips).toBeGreaterThanOrEqual(5);
+    run(s, 1);
+    expect(s.tornados).toHaveLength(0);
+  });
+});
+
+describe('hidra de fuego', () => {
+  it('dura 30 s y sus tres cabezas disparan bolas de fuego', () => {
+    expect(HYDRA_LIFE).toBe(30);
+    const s = mk();
+    const e = s.spawnEnemy(1, 6, 10, 1e6);
+    expect(s.cast(3, 0, 10)).toBe(true);
+    const h = s.hydras[0];
+    expect(h.cds).toHaveLength(3);
+    let bolts = 0;
+    const seen = new Set<number>();
+    run(s, 29.5, () => {
+      e.x = 6; e.z = 10;
+      for (const q of s.projectiles) if (q.kind === 'hydrabolt' && !seen.has(q.id)) { seen.add(q.id); bolts++; }
+    });
+    expect(s.hydras).toHaveLength(1);
+    expect(bolts).toBeGreaterThan(45);
+    expect(h.shots).toBe(bolts);
+    expect(e.hp).toBeLessThan(1e6 - 500);
+    run(s, 1);
+    expect(s.hydras).toHaveLength(0);
+  });
+  it('no dispara sin enemigos al alcance', () => {
+    const s = mk();
+    s.spawnEnemy(0, 40, -30, 1e6).speed = 0;
+    s.cast(3, 0, 10);
+    run(s, 5);
+    expect(s.hydras[0].shots).toBe(0);
+  });
+});
+
+describe('lluvia de meteoritos', () => {
+  it('hace caer los meteoritos dentro de la zona elegida', () => {
+    const s = mk();
+    const e = s.spawnEnemy(1, 5, 12, 1e6);
+    expect(s.cast(4, 5, 12)).toBe(true);
+    const hits: { x: number; z: number; t: number }[] = [];
+    run(s, 6, () => {
+      e.x = 5; e.z = 12;
+      for (const ev of s.drainEvents()) if (ev.type === 'explosion' && ev.kind === 'meteor') hits.push({ x: ev.x, z: ev.z, t: s.time });
+    });
+    expect(hits).toHaveLength(METEOR_COUNT);
+    for (const h of hits) expect(Math.hypot(h.x - 5, h.z - 12)).toBeLessThanOrEqual(METEOR_RADIUS);
+    expect(hits[hits.length - 1].t - hits[0].t).toBeGreaterThan(3);
+    expect(e.hp).toBeLessThan(1e6);
+    expect(s.storms).toHaveLength(0);
+  });
+});
+
+describe('reglas', () => {
+  it('el enfriamiento y el maná impiden relanzar', () => {
+    const s = mk();
+    expect(s.cast(4, 0, 5)).toBe(true);
+    expect(s.cast(4, 0, 5)).toBe(false);
+    s.cds[4] = 0; s.player.mana = SPELLS[4].mana - 1;
+    expect(s.cast(4, 0, 5)).toBe(false);
+  });
+  it('los enemigos matan al jugador y muerto no lanza', () => {
+    const s = mk();
+    for (let i = 0; i < 6; i++) s.spawnEnemy(1, 1 + i * 0.1, 1);
+    run(s, 20);
+    expect(s.player.dead).toBe(true);
+    s.cds.fill(0);
+    expect(s.cast(0, 0, 5)).toBe(false);
+  });
+  it('el jugador camina hasta el punto y no sale de la arena', () => {
+    const s = mk();
+    s.player.target = { x: 3, z: 4 };
+    run(s, 2);
+    expect(Math.hypot(s.player.x - 3, s.player.z - 4)).toBeLessThan(0.3);
+    s.player.moveX = 1;
+    run(s, 20);
+    expect(Math.hypot(s.player.x, s.player.z)).toBeLessThanOrEqual(ARENA_R + 0.01);
+  });
+  it('los pilares son deterministas y dejan libre el inicio', () => {
+    const a = makePillars(3), b = makePillars(3);
+    expect(a).toEqual(b);
+    for (const p of a) expect(Math.hypot(p.x, p.z)).toBeGreaterThan(7);
+  });
+});
