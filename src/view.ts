@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { DECAL, Decals, Particles, flameMaterial, groundTexture, tornadoMaterial } from './fx';
+import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, groundTexture, tornadoMaterial } from './fx';
+import { HydraView } from './hydra';
 import { ARENA_R, METEOR_COUNT, Sim, SimEvent } from './sim';
 
 const R = Math.random;
@@ -11,6 +12,8 @@ const rr = (a: number, b: number) => a + R() * (b - a);
 interface BoneRest { bone: THREE.Bone; rest: THREE.Quaternion; world: THREE.Quaternion; worldInv: THREE.Quaternion }
 interface Flash { x: number; y: number; z: number; t: number; dur: number; power: number }
 interface Shock { x: number; z: number; r: number; t: number; dur: number }
+interface Boom { x: number; z: number; r: number; t: number; dur: number; seed: number }
+const h01 = (n: number) => { const v = Math.sin(n * 91.345) * 43758.5453; return v - Math.floor(v); };
 
 function tinted(g: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
   const c = new THREE.Color(color), n = g.attributes.position.count, a = new Float32Array(n * 3);
@@ -49,6 +52,13 @@ export class View {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(34, 1, 0.5, 200);
   particles = new Particles(5000);
+  smoke = new Particles(700, true);
+  glows = new Glows(128);
+  flames = new Flames(400);
+  blasts = new Blasts(24);
+  hydra = new HydraView();
+  zoom = 1;
+  focus: { x: number; z: number } | null = null;
   decals = new Decals(320);
   time = 0;
   shake = 0;
@@ -61,14 +71,12 @@ export class View {
   private hpBars!: THREE.InstancedMesh;
   private orbs!: THREE.InstancedMesh;
   private rocks!: THREE.InstancedMesh;
-  private hydraSeg!: THREE.InstancedMesh;
-  private flames!: THREE.InstancedMesh;
-  private flameAlpha!: THREE.InstancedBufferAttribute;
   private tornadoPool: THREE.Group[] = [];
   private torch = new THREE.PointLight(0xffb070, 55, 26, 1.5);
   private fireLights: THREE.PointLight[] = [];
   private flashes: Flash[] = [];
   private shocks: Shock[] = [];
+  private booms: Boom[] = [];
   private acc = new Map<string, number>();
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion();
   private v = new THREE.Vector3(); private v2 = new THREE.Vector3(); private e = new THREE.Euler();
@@ -94,7 +102,7 @@ export class View {
       this.fireLights.push(l); this.scene.add(l);
     }
     this.buildWorld();
-    this.scene.add(this.model, this.decals.mesh, this.particles.points);
+    this.scene.add(this.model, this.decals.mesh, this.hydra.group, this.smoke.points, this.flames.mesh, this.blasts.mesh, this.particles.points, this.glows.mesh);
     this.resize();
   }
 
@@ -126,35 +134,20 @@ export class View {
     }
     this.hpBars = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.11).translate(0.5, 0, 0), new THREE.MeshBasicMaterial({ color: 0xd02a1a, depthTest: false, fog: false }), 48);
     this.hpBars.frustumCulled = false; this.hpBars.count = 0; this.hpBars.renderOrder = 6;
-    this.orbs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffc860, fog: false }), 64);
+    this.orbs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff0c0, fog: false }), 64);
     this.orbs.frustumCulled = false; this.orbs.count = 0;
-    this.rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0x2a1a14, emissive: 0xff4a10, emissiveIntensity: 0.7, roughness: 1, flatShading: true }), 32);
-    this.rocks.frustumCulled = false; this.rocks.count = 0;
-    this.hydraSeg = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.ShaderMaterial({
-      vertexShader: /* glsl */ `varying vec3 vN; varying vec3 vC;
-        void main(){ vC=instanceColor; vN=normalize(normalMatrix*mat3(instanceMatrix)*normal);
-          gl_Position=projectionMatrix*viewMatrix*modelMatrix*instanceMatrix*vec4(position,1.); }`,
-      fragmentShader: /* glsl */ `varying vec3 vN; varying vec3 vC;
-        void main(){ float shade=.5+.5*clamp(vN.y*.8+.4,0.,1.); float rim=pow(1.-abs(vN.z),2.5);
-          gl_FragColor=vec4(vC*shade+vec3(1.,.35,.05)*rim*.25,1.);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    }), 240);
-    this.hydraSeg.frustumCulled = false; this.hydraSeg.count = 0; this.hydraSeg.setColorAt(0, this.col.setScalar(1));
-    this.scene.add(this.hpBars, this.orbs, this.rocks, this.hydraSeg);
+    const rg = new THREE.IcosahedronGeometry(1, 1);
+    rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(rg.attributes.position.count * 3).fill(0).map((_, i) => [0.17, 0.1, 0.08][i % 3]), 3));
+    this.rocks = new THREE.InstancedMesh(rg, emberMaterial(true), 32);
+    this.rocks.frustumCulled = false; this.rocks.count = 0; this.rocks.setColorAt(0, this.col.setScalar(1));
+    this.scene.add(this.hpBars, this.orbs, this.rocks);
 
-    const fg = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-    this.flameAlpha = new THREE.InstancedBufferAttribute(new Float32Array(64), 1);
-    fg.setAttribute('aAlpha', this.flameAlpha);
-    this.flames = new THREE.InstancedMesh(fg, flameMaterial(), 64);
-    this.flames.frustumCulled = false; this.flames.count = 0; this.flames.renderOrder = 4;
-    this.scene.add(this.flames);
     for (let i = 0; i < 4; i++) {
       const g = new THREE.Group();
-      for (const [top, bot, hgt, seed] of [[1.9, 0.3, 6.5, i * 5.1], [1.15, 0.15, 5.6, i * 2.3 + 9]]) {
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(top, bot, hgt, 20, 6, true).translate(0, hgt / 2, 0), tornadoMaterial());
-        m.renderOrder = 4; (m.material as THREE.ShaderMaterial).uniforms.uSeed.value = seed;
+      for (const [top, bot, hgt, seed, spin] of [[2.2, 0.35, 7, i * 5.1, 0.9], [1.35, 0.2, 6.2, i * 2.3 + 9, 1.5], [0.6, 0.1, 5.4, i * 1.7 + 4, 2.3]]) {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(top, bot, hgt, 24, 10, true).translate(0, hgt / 2, 0), tornadoMaterial());
+        m.renderOrder = 4; m.frustumCulled = false;
+        const u = (m.material as THREE.ShaderMaterial).uniforms; u.uSeed.value = seed; u.uSpin.value = spin;
         g.add(m);
       }
       g.visible = false;
@@ -261,6 +254,11 @@ export class View {
         }
         this.flashes.push({ x: ev.x, y: 1.5, z: ev.z, t: 0, dur: 0.45, power: big ? 260 : 80 });
         this.shocks.push({ x: ev.x, z: ev.z, r: ev.r * 0.95, t: 0, dur: 0.35 });
+        this.booms.push({ x: ev.x, z: ev.z, r: ev.r * (ev.kind === 'meteor' ? 1.0 : 0.9), t: 0, dur: big ? 0.6 : 0.35, seed: R() });
+        for (let i = 0; i < (big ? 10 : 3); i++) {
+          const a = R() * Math.PI * 2, sp = rr(0.5, ev.r);
+          this.smoke.emit(ev.x + Math.cos(a) * rr(0, ev.r * 0.5), rr(0.4, 1.2), ev.z + Math.sin(a) * rr(0, ev.r * 0.5), Math.cos(a) * sp, rr(1.5, 4.5), Math.sin(a) * sp, rr(1.2, 2.4), rr(3, 5.5), 0);
+        }
         const d = Math.hypot(ev.x - this.sim.player.x, ev.z - this.sim.player.z);
         this.shake = Math.max(this.shake, (big ? 0.35 : 0.08) * Math.max(0, 1 - d / 30));
       } else if (ev.type === 'death') {
@@ -282,8 +280,10 @@ export class View {
   sync(dt: number): void {
     this.time += dt;
     const sim = this.sim, P = this.particles, D = this.decals, t = this.time;
+    const S = this.smoke, G = this.glows, F = this.flames, B = this.blasts;
     this.animatePlayer(dt);
-    D.begin(t);
+    D.begin(t); G.begin(t); F.begin(t); B.begin(t);
+    (this.rocks.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
     D.add(DECAL.SHADOW, sim.player.x, sim.player.z, 2.2, 2.2, 0, 1, 0, 0.02);
 
     // --- enemigos ---
@@ -322,137 +322,193 @@ export class View {
 
     // --- zonas ardiendo (cráteres, rastro del muro, impactos) ---
     for (const z of sim.zones) {
-      const fade = 1 - z.t / z.life;
-      const len = Math.hypot(z.bx - z.ax, z.bz - z.az);
+      const fade = 1 - z.t / z.life, lit = Math.min(1, fade * 2.5), grow = Math.min(1, z.t / 0.25);
+      const len = Math.hypot(z.bx - z.ax, z.bz - z.az), line = len > 0.01;
       const cx = (z.ax + z.bx) / 2, cz = (z.az + z.bz) / 2;
-      const yaw = len > 0.01 ? Math.atan2(-(z.bz - z.az), z.bx - z.ax) : z.seed * 6.28;
-      D.add(DECAL.SCORCH, cx, cz, len + z.r * 2.3, z.r * (len > 0.01 ? 3.2 : 2.3), yaw, fade, z.seed, 0.03 + (z.id % 7) * 0.002, len > 0.01 ? 0 : 1);
-      const area = (len + z.r * 2) * z.r * 2;
-      const n = this.take('z' + z.id, (len > 0.01 ? 90 : Math.min(60, area * 3)) * Math.min(1, fade * 2.5), dt);
+      const yaw = line ? Math.atan2(-(z.bz - z.az), z.bx - z.ax) : z.seed * 6.28;
+      D.add(DECAL.SCORCH, cx, cz, len + z.r * 2.3, z.r * (line ? 3.2 : 2.3), yaw, fade, z.seed, 0.03 + (z.id % 7) * 0.002, line ? 0 : 1);
+      D.add(DECAL.GLOW, cx, cz, len + z.r * 4.5, z.r * 4.5, yaw, lit * (line ? 0.5 : 0.8), 0, 0.045);
+      // lenguas de fuego fijas en la zona
+      const nfl = line ? 5 : z.kind === 'crater' ? 8 : 3;
+      for (let i = 0; i < nfl; i++) {
+        const k = z.id * 7.13 + i * 3.71;
+        let x: number, zz: number;
+        if (line) { const u = (i + 0.2 + h01(k) * 0.6) / nfl; x = z.ax + (z.bx - z.ax) * u; zz = z.az + (z.bz - z.az) * u + (h01(k + 1) - 0.5) * z.r; }
+        else { const a = h01(k) * 6.28, d = (0.25 + 0.6 * Math.sqrt(h01(k + 1))) * z.r; x = z.ax + Math.cos(a) * d; zz = z.az + Math.sin(a) * d; }
+        const hgt = (line ? 1.9 : z.kind === 'crater' ? 1.7 : 1.2) * (0.7 + 0.7 * h01(k + 2)) * (0.35 + 0.65 * lit) * grow;
+        F.add(x, zz, hgt * 1.0, hgt, lit * 0.85, k);
+      }
+      const n = this.take('z' + z.id, (line ? 22 : 30) * lit, dt);
       for (let i = 0; i < n; i++) {
         const u = R(), a = R() * Math.PI * 2, d = Math.sqrt(R()) * z.r * 0.85;
         const x = z.ax + (z.bx - z.ax) * u + Math.cos(a) * d, zz = z.az + (z.bz - z.az) * u + Math.sin(a) * d;
-        P.emit(x, 0.1, zz, rr(-0.3, 0.3), rr(1.4, 3.4), rr(-0.3, 0.3), rr(0.4, 0.9), len > 0.01 ? rr(1.7, 3) : rr(1.3, 2.4), 0);
+        if (R() < 0.3) P.emit(x, 0.2, zz, rr(-0.6, 0.6), rr(3, 6.5), rr(-0.6, 0.6), rr(0.6, 1.3), rr(0.2, 0.4), 1);
+        else P.emit(x, 0.1, zz, rr(-0.3, 0.3), rr(1.4, 3.4), rr(-0.3, 0.3), rr(0.4, 0.9), rr(1.1, 2), 0);
       }
+      if (R() < (line ? 0.04 : 0.12) * lit) S.emit(cx + rr(-1, 1) * (len / 2 + z.r * 0.5), rr(0.8, 1.6), cz + rr(-1, 1) * z.r * 0.5, rr(-0.3, 0.3), rr(1.2, 2.2), rr(-0.3, 0.3), rr(1.6, 2.8), rr(2.5, 4.5), 0);
     }
     this.acc.forEach((_, k) => { if (k[0] === 'z' && !sim.zones.some((z) => 'z' + z.id === k)) this.acc.delete(k); });
 
     // --- muros de fuego ---
-    let nf = 0;
-    (this.flames.material as THREE.ShaderMaterial).uniforms.uTime.value = t;
     for (const w of sim.walls) {
       const fade = Math.max(0, Math.min(1, w.dist / 1.2, (w.maxDist - w.dist) / 1.5));
       const px = -w.dz, pz = w.dx;
-      for (let k = 0; k < 9 && nf < 64; k++) {
-        const l = ((k / 8) * 2 - 1) * w.halfW;
-        const hgt = 3.6 + Math.sin(k * 2.4 + w.id) * 0.7;
-        this.m4.compose(this.v.set(w.x + px * l, 0, w.z + pz * l), this.q.identity(), this.v2.set(2.3, hgt, 1));
-        this.flames.setMatrixAt(nf, this.m4);
-        this.flameAlpha.setX(nf, fade);
-        nf++;
+      for (let k = 0; k < 15; k++) {
+        const l = ((k / 14) * 2 - 1) * w.halfW;
+        const back = (k % 2) * 0.55;
+        const hgt = (k % 2 ? 2.9 : 4.3) + Math.sin(k * 2.4 + w.id + t * 2.2) * 0.6;
+        F.add(w.x + px * l - w.dx * back, w.z + pz * l - w.dz * back, k % 2 ? 2.4 : 3, hgt * (0.5 + 0.5 * fade), fade * 0.8, w.id * 3.1 + k * 1.7);
       }
-      const n = this.take('w' + w.id, 300, dt);
+      const wyaw = Math.atan2(-pz, px);
+      D.add(DECAL.GLOW, w.x, w.z, w.halfW * 2 + 7, 8, wyaw, fade, 0, 0.05);
+      D.add(DECAL.LAVA, w.x - w.dx * 0.2, w.z - w.dz * 0.2, w.halfW * 2 + 1.2, 1.7, wyaw, fade, w.id * 0.37, 0.055);
+      for (const l of [-0.6, 0, 0.6]) G.add(w.x + px * l * w.halfW, 1.6, w.z + pz * l * w.halfW, 6.5, 1, 0.42, 0.08, 0.3 * fade);
+      const n = this.take('w' + w.id, 150 * fade, dt);
       for (let k = 0; k < n; k++) {
-        const l = rr(-w.halfW, w.halfW);
-        P.emit(w.x + px * l + rr(-0.4, 0.4), rr(0.1, 1.6), w.z + pz * l + rr(-0.4, 0.4), w.dx * 3 + rr(-0.5, 0.5), rr(2.5, 6.5), w.dz * 3 + rr(-0.5, 0.5), rr(0.3, 0.7), rr(1.6, 3), 0);
+        const l = rr(-w.halfW, w.halfW), x = w.x + px * l + rr(-0.4, 0.4), z = w.z + pz * l + rr(-0.4, 0.4);
+        if (R() < 0.3) P.emit(x, rr(0.5, 3), z, w.dx * 2 + rr(-1.5, 1.5), rr(4, 9), w.dz * 2 + rr(-1.5, 1.5), rr(0.6, 1.3), rr(0.2, 0.4), 1);
+        else P.emit(x, rr(0.1, 1.6), z, w.dx * 3 + rr(-0.5, 0.5), rr(2.5, 6.5), w.dz * 3 + rr(-0.5, 0.5), rr(0.3, 0.7), rr(1.4, 2.6), 0);
       }
+      if (R() < 0.35 * fade) { const l = rr(-w.halfW, w.halfW); S.emit(w.x + px * l - w.dx, rr(2, 3.5), w.z + pz * l - w.dz, -w.dx, rr(1.5, 3), -w.dz, rr(1.5, 2.6), rr(3, 5), 0); }
     }
-    this.flames.count = nf; this.flames.instanceMatrix.needsUpdate = true; this.flameAlpha.needsUpdate = true;
 
     // --- tornados ---
+    let rocks = 0;
     this.tornadoPool.forEach((m, i) => {
       const tw = sim.tornados[i];
       m.visible = !!tw;
       if (!tw) return;
-      const fade = Math.min(1, tw.t / 0.5, (tw.life - tw.t) / 0.7);
+      const fade = Math.max(0, Math.min(1, tw.t / 0.5, (tw.life - tw.t) / 0.7));
       m.position.set(tw.x, 0, tw.z);
-      m.rotation.z = Math.sin(t * 3 + i) * 0.07;
-      m.scale.set(fade, 0.4 + 0.6 * fade, fade);
+      m.scale.set(0.3 + 0.7 * fade, 0.4 + 0.6 * fade, 0.3 + 0.7 * fade);
       m.children.forEach((c, k) => {
-        c.rotation.y = -t * (k ? 11 : 7);
         const u = ((c as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
-        u.uTime.value = t; u.uAlpha.value = (k ? 0.9 : 0.7) * fade;
+        u.uTime.value = t; u.uAlpha.value = [0.7, 0.95, 1.2][k] * fade;
       });
-      const n = this.take('t' + tw.id, 240 * fade, dt);
+      D.add(DECAL.SCORCH, tw.x, tw.z, 3.6, 3.6, t, 0.5, 0.3, 0.03, 0);
+      D.add(DECAL.GLOW, tw.x, tw.z, 11, 11, 0, fade, 0, 0.05);
+      D.add(DECAL.LAVA, tw.x, tw.z, 2.6, 2.6, -t * 3, fade * 0.9, 0.5, 0.055);
+      G.add(tw.x, 0.8, tw.z, 5, 1, 0.5, 0.1, 0.5 * fade);
+      G.add(tw.x, 3.6, tw.z, 8.5, 1, 0.4, 0.08, 0.22 * fade);
+      const n = this.take('t' + tw.id, 130 * fade, dt);
       for (let k = 0; k < n; k++) {
-        const h = Math.pow(R(), 0.8) * 6.3, rad = 0.3 + h * 0.26, a = R() * Math.PI * 2;
+        const h = Math.pow(R(), 0.8) * 6.6, rad = 0.32 + h * 0.28, a = R() * Math.PI * 2;
         const ca = Math.cos(a), sa = Math.sin(a), sp = 7 + h;
-        P.emit(tw.x + ca * rad, h, tw.z + sa * rad, -sa * sp, rr(1.5, 4), ca * sp, rr(0.18, 0.4), rr(1.2, 2.6), 0);
+        P.emit(tw.x + ca * rad, h, tw.z + sa * rad, -sa * sp, rr(1.5, 4), ca * sp, rr(0.18, 0.4), rr(1.1, 2.3), 0);
       }
-      const ne = this.take('te' + tw.id, 30, dt);
+      const ne = this.take('te' + tw.id, 55 * fade, dt);
       for (let k = 0; k < ne; k++) {
-        const a = R() * Math.PI * 2;
-        P.emit(tw.x, rr(0.5, 5), tw.z, Math.cos(a) * rr(3, 7), rr(2, 6), Math.sin(a) * rr(3, 7), rr(0.5, 1.1), rr(0.25, 0.45), 1);
+        const a = R() * Math.PI * 2, rad = rr(0.6, 2.4), ca = Math.cos(a), sa = Math.sin(a);
+        // ascuas que giran y salen despedidas; polvo arrastrado por el suelo hacia el vórtice
+        P.emit(tw.x + ca * rad, rr(0.3, 6), tw.z + sa * rad, -sa * rr(5, 9) + ca * 2, rr(2, 6), ca * rr(5, 9) + sa * 2, rr(0.5, 1.1), rr(0.22, 0.42), 1);
+        if (k % 3 === 0) S.emit(tw.x + ca * 3.2, 0.3, tw.z + sa * 3.2, -ca * 3 - sa * 4, rr(0.3, 1.2), -sa * 3 + ca * 4, rr(0.8, 1.4), rr(2, 3.5), 0);
       }
-      D.add(DECAL.SCORCH, tw.x, tw.z, 3.4, 3.4, t, 0.5, 0.3);
+      if (R() < 0.3 * fade) S.emit(tw.x + rr(-1, 1), rr(5, 7), tw.z + rr(-1, 1), rr(-1, 1), rr(1.5, 3), rr(-1, 1), rr(1.5, 2.5), rr(3.5, 6), 0);
+      // escombros incandescentes en órbita
+      for (let k = 0; k < 6 && rocks < 32; k++) {
+        const hgt = (k * 1.07 + t * (0.9 + k * 0.13)) % 6, a = t * (4.5 - k * 0.35) + k * 2.1, rad = 0.7 + hgt * 0.36;
+        this.e.set(t * 4 + k, t * 3, k);
+        const sc = (0.1 + 0.05 * (k % 3)) * fade;
+        this.m4.compose(this.v.set(tw.x + Math.cos(a) * rad, hgt + 0.2, tw.z + Math.sin(a) * rad), this.q.setFromEuler(this.e), this.v2.setScalar(sc));
+        this.rocks.setMatrixAt(rocks++, this.m4);
+      }
     });
 
     // --- hidras ---
-    let segs = 0;
-    for (const h of sim.hydras) {
-      const rise = Math.min(1, h.t / 0.8) * Math.min(1, Math.max(0, (h.life - h.t) / 0.6));
-      D.add(DECAL.SCORCH, h.x, h.z, 4.2, 4.2, h.id, 1, (h.id % 10) / 10);
-      for (let k = 0; k < 3; k++) {
-        const aim = h.yaw + (k - 1) * 1.1;
-        const ox = Math.sin(aim), oz = Math.cos(aim);
-        const recoil = Math.max(0, 1 - (1.4 - h.cds[k]) / 0.25);
-        const N = 10;
-        for (let j = 0; j <= N; j++) {
-          const u = j / N;
-          const out = (Math.sin(u * Math.PI * 0.8) * 0.9 + u * 1.2 - recoil * 0.4 * u) * rise;
-          const sw = Math.sin(t * 2.3 + k * 2.1 + u * 3.2) * 0.22 * u;
-          const y = (0.15 + 3.3 * Math.sin(u * Math.PI * 0.62) + Math.sin(t * 1.7 + k) * 0.12 * u) * rise;
-          const x = h.x + ox * out - oz * sw, z = h.z + oz * out + ox * sw;
-          if (segs >= 240) break;
-          if (j === N) {
-            // cabeza: alargada y orientada hacia donde apunta
-            this.q.setFromAxisAngle(this.Y, h.aims[k]);
-            this.m4.compose(this.v.set(x, y, z), this.q, this.v2.set(0.44 * rise, 0.36 * rise, 0.8 * rise));
-            this.hydraSeg.setColorAt(segs, this.col.setRGB(0.95, 0.34, 0.04));
-            { const ax = Math.sin(h.aims[k]), az = Math.cos(h.aims[k]); if (R() < 0.6) P.emit(x + ax * 0.7, y, z + az * 0.7, ax * rr(1, 3), rr(0, 1.5), az * rr(1, 3), rr(0.15, 0.35), rr(0.6, 1.2), 0); }
-          } else {
-            const r = (0.34 - u * 0.16) * rise;
-            this.m4.compose(this.v.set(x, y, z), this.q.identity(), this.v2.set(r, r, r));
-            const band = j % 2 ? 1 : 0.6;
-            this.hydraSeg.setColorAt(segs, this.col.setRGB((0.5 + u * 0.45) * band, (0.06 + u * 0.24) * band, 0.01));
-            if (R() < 0.12) P.emit(x, y, z, rr(-0.4, 0.4), rr(0.8, 2), rr(-0.4, 0.4), rr(0.25, 0.5), rr(0.7, 1.3), 0);
-          }
-          this.hydraSeg.setMatrixAt(segs++, this.m4);
-        }
+    for (const h of this.hydra.update(sim.hydras, t, { P, G, F })) {
+      // erupción al aparecer
+      for (let k = 0; k < 70; k++) {
+        const a = R() * Math.PI * 2, d = rr(0, 1.6);
+        if (k % 3 === 0) P.emit(h.x + Math.cos(a) * d, 0.2, h.z + Math.sin(a) * d, Math.cos(a) * rr(1, 6), rr(5, 13), Math.sin(a) * rr(1, 6), rr(0.7, 1.5), rr(0.25, 0.5), 1);
+        else P.emit(h.x + Math.cos(a) * d, 0.2, h.z + Math.sin(a) * d, Math.cos(a) * rr(0.5, 3), rr(3, 9), Math.sin(a) * rr(0.5, 3), rr(0.4, 0.9), rr(1.5, 3), 0);
       }
-      const nb = this.take('h' + h.id, 26, dt);
-      for (let k = 0; k < nb; k++) {
-        const a = R() * Math.PI * 2, d = Math.sqrt(R()) * 1.6;
-        P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, 0, rr(1.5, 3), 0, rr(0.3, 0.7), rr(1, 1.8), 0);
-      }
+      for (let k = 0; k < 8; k++) { const a = R() * 6.28; S.emit(h.x + Math.cos(a), 0.6, h.z + Math.sin(a), Math.cos(a) * 3, rr(1.5, 4), Math.sin(a) * 3, rr(1.4, 2.4), rr(3, 5), 0); }
+      this.shocks.push({ x: h.x, z: h.z, r: 3.4, t: 0, dur: 0.45 });
+      this.booms.push({ x: h.x, z: h.z, r: 2.4, t: 0, dur: 0.55, seed: R() });
+      this.flashes.push({ x: h.x, y: 1.5, z: h.z, t: 0, dur: 0.5, power: 220 });
+      this.shake = Math.max(this.shake, 0.22);
     }
-    this.hydraSeg.count = segs; this.hydraSeg.instanceMatrix.needsUpdate = true;
-    if (this.hydraSeg.instanceColor) this.hydraSeg.instanceColor.needsUpdate = true;
+    for (const h of sim.hydras) {
+      const rise = Math.min(1, h.t / 0.6) * Math.min(1, Math.max(0, (h.life - h.t) / 0.6));
+      D.add(DECAL.SCORCH, h.x, h.z, 6.6, 6.6, h.id, rise, (h.id % 10) / 10, 0.03, 0);
+      D.add(DECAL.GLOW, h.x, h.z, 12, 12, 0, rise * 0.8, 0, 0.045);
+      D.add(DECAL.LAVA, h.x, h.z, 4.6 * rise, 4.6 * rise, h.id * 1.3, 1, (h.id % 7) / 7, 0.055);
+      G.add(h.x, 0.6, h.z, 6, 1, 0.4, 0.08, 0.16 * rise);
+      const nb = this.take('h' + h.id, 34 * rise, dt);
+      for (let k = 0; k < nb; k++) {
+        const a = R() * Math.PI * 2, d = Math.sqrt(R()) * 1.9;
+        if (k % 4 === 0) P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, rr(-0.8, 0.8), rr(3, 7), rr(-0.8, 0.8), rr(0.6, 1.2), rr(0.2, 0.4), 1);
+        else P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, 0, rr(1.5, 3.2), 0, rr(0.3, 0.7), rr(1, 1.9), 0);
+      }
+      for (let k = 0; k < 6; k++) { const a = h.id + k * 1.05, d = 1.5 + h01(h.id + k) * 0.5; F.add(h.x + Math.cos(a) * d, h.z + Math.sin(a) * d, 1.1, (1.1 + h01(k + h.id * 2) * 0.9) * rise, rise, h.id + k * 2.3); }
+    }
 
     // --- proyectiles ---
-    let orbs = 0, rocks = 0;
+    let orbs = 0;
     for (const q of sim.projectiles) {
       if (q.kind === 'meteor') {
+        const u = q.t / q.dur;
         if (rocks < 32) {
           this.e.set(t * 5 + q.id, t * 3, q.id);
-          this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.setFromEuler(this.e), this.v2.setScalar(0.75));
+          this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.setFromEuler(this.e), this.v2.setScalar(0.85));
           this.rocks.setMatrixAt(rocks++, this.m4);
         }
-        for (let k = 0; k < 5; k++) P.emit(q.x + rr(-0.3, 0.3), q.y + rr(-0.3, 0.3), q.z + rr(-0.3, 0.3), rr(-1, 1), rr(-1, 2), rr(-1, 1), rr(0.3, 0.7), rr(1.6, 3), 0);
-        D.add(DECAL.RING, q.tx, q.tz, q.r * 2, q.r * 2, 0, 0.35 + 0.65 * (q.t / q.dur), 0, 0.05);
+        // estela: viene de arriba a la derecha y por detrás
+        const dx = (q.sx - q.tx) / q.dur, dy = q.sy / q.dur, dz = (q.sz - q.tz) / q.dur;
+        for (let k = 0; k < 7; k++) {
+          const b = R() * 0.07;
+          P.emit(q.x + dx * b + rr(-0.35, 0.35), q.y + dy * b + rr(-0.35, 0.35), q.z + dz * b + rr(-0.35, 0.35), dx * 0.12 + rr(-1, 1), dy * 0.12 + rr(-1, 1), dz * 0.12 + rr(-1, 1), rr(0.25, 0.6), rr(1.6, 3.4) * (1 - b * 6), 0);
+        }
+        if (R() < 0.7) P.emit(q.x, q.y, q.z, rr(-3, 3), rr(-2, 3), rr(-3, 3), rr(0.4, 0.9), rr(0.2, 0.4), 1);
+        if (R() < 0.5) S.emit(q.x + dx * 0.05, q.y + dy * 0.05, q.z + dz * 0.05, rr(-0.5, 0.5), rr(-0.5, 0.5), rr(-0.5, 0.5), rr(0.9, 1.6), rr(2, 3.5), 0);
+        G.add(q.x, q.y, q.z, 5.5, 1, 0.5, 0.12, 0.75);
+        G.add(q.x, q.y, q.z, 2, 1, 0.9, 0.6, 0.9);
+        D.add(DECAL.RING, q.tx, q.tz, q.r * 2, q.r * 2, 0, 0.3 + 0.7 * u, 0, 0.05);
+        D.add(DECAL.GLOW, q.tx, q.tz, q.r * 3.4, q.r * 3.4, 0, u * u, 0, 0.05);
       } else if (orbs < 64) {
-        const s = q.kind === 'fireball' ? 0.42 : 0.24;
-        this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.identity(), this.v2.setScalar(s));
+        const fb = q.kind === 'fireball';
+        const s = fb ? 0.36 : 0.22, pulse = 1 + 0.12 * Math.sin(t * 40 + q.id);
+        this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.identity(), this.v2.setScalar(s * pulse));
         this.orbs.setMatrixAt(orbs++, this.m4);
-        const n = q.kind === 'fireball' ? 5 : 2;
-        for (let k = 0; k < n; k++) P.emit(q.x + rr(-0.15, 0.15), q.y + rr(-0.15, 0.15), q.z + rr(-0.15, 0.15), rr(-0.8, 0.8), rr(-0.3, 1.2), rr(-0.8, 0.8), rr(0.2, 0.5), s * rr(2.6, 4.2), 0);
+        G.add(q.x, q.y, q.z, (fb ? 4.2 : 2.6) * pulse, 1, 0.48, 0.1, 0.8);
+        G.add(q.x, q.y, q.z, fb ? 1.7 : 1.1, 1, 0.9, 0.55, 1);
+        D.add(DECAL.GLOW, q.x, q.z, fb ? 7 : 4, fb ? 7 : 4, 0, 0.6 / (1 + q.y * 0.4), 0, 0.05);
+        const vx = (q.tx - q.sx) / q.dur, vz = (q.tz - q.sz) / q.dur;
+        const n = fb ? 7 : 3;
+        for (let k = 0; k < n; k++) {
+          const b = R() * 0.045;
+          P.emit(q.x - vx * b + rr(-0.12, 0.12), q.y + rr(-0.12, 0.12), q.z - vz * b + rr(-0.12, 0.12), vx * 0.25 + rr(-0.8, 0.8), rr(-0.3, 1.2), vz * 0.25 + rr(-0.8, 0.8), rr(0.18, 0.42), s * rr(3, 5), 0);
+        }
+        if (fb && R() < 0.6) P.emit(q.x, q.y, q.z, rr(-2, 2), rr(0, 3), rr(-2, 2), rr(0.4, 0.8), rr(0.18, 0.35), 1);
+        if (fb && R() < 0.3) S.emit(q.x - vx * 0.05, q.y, q.z - vz * 0.05, rr(-0.3, 0.3), rr(0.2, 0.8), rr(-0.3, 0.3), rr(0.6, 1), rr(1.4, 2.2), 0);
       }
     }
     this.orbs.count = orbs; this.orbs.instanceMatrix.needsUpdate = true;
     this.rocks.count = rocks; this.rocks.instanceMatrix.needsUpdate = true;
     for (const s of sim.storms) {
-      if (s.spawned < METEOR_COUNT) D.add(DECAL.RING, s.x, s.z, s.r * 2, s.r * 2, 0, 0.55 + 0.25 * Math.sin(t * 9), 0, 0.045);
+      if (s.spawned < METEOR_COUNT) {
+        D.add(DECAL.RING, s.x, s.z, s.r * 2, s.r * 2, 0, 0.55 + 0.25 * Math.sin(t * 9), 0, 0.045);
+        D.add(DECAL.GLOW, s.x, s.z, s.r * 2.6, s.r * 2.6, 0, 0.35, 0, 0.04);
+      }
     }
+    // conjuro en la mano
+    const pl = sim.player;
+    if (pl.castT > 0) {
+      const c = Math.sin(Math.PI * (1 - pl.castT / pl.castDur));
+      G.add(pl.x + Math.sin(pl.yaw) * 0.8, 1.8, pl.z + Math.cos(pl.yaw) * 0.8, 3.2 * c, 1, 0.55, 0.15, 0.9 * c);
+    }
+
+    // --- explosiones ---
+    for (const b of this.booms) {
+      b.t += dt;
+      const u = b.t / b.dur;
+      if (u >= 1) continue;
+      const e = 1 - Math.pow(1 - u, 3);
+      B.add(b.x, b.r * 0.25 * e, b.z, b.r * (0.2 + 0.55 * e), u, b.seed, 0.65);
+      B.add(b.x, b.r * (0.4 + 0.8 * e), b.z, b.r * (0.12 + 0.34 * e), Math.min(1, u * 1.25), b.seed + 3, 0.7);
+      G.add(b.x, b.r * 0.5, b.z, b.r * 4.5 * (0.5 + 0.5 * e), 1, 0.55, 0.16, (1 - u) * (1 - u) * 0.7);
+    }
+    this.booms = this.booms.filter((b) => b.t < b.dur);
 
     // --- ondas de choque y destellos ---
     for (const s of this.shocks) {
@@ -478,15 +534,19 @@ export class View {
     this.torch.position.set(sim.player.x, 3.2, sim.player.z + 0.8);
     this.torch.intensity = 55 * (0.92 + 0.08 * Math.sin(t * 11));
 
-    D.end();
-    P.update(dt);
+    D.end(); G.end(); F.end(); B.end();
+    P.update(dt); S.update(dt);
 
     // --- cámara ---
-    this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, sim.player.x, 8, dt);
-    this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, sim.player.z, 8, dt);
+    if (this.focus) this.camTarget.set(this.focus.x, 0, this.focus.z);
+    else {
+      this.camTarget.x = THREE.MathUtils.damp(this.camTarget.x, sim.player.x, 8, dt);
+      this.camTarget.z = THREE.MathUtils.damp(this.camTarget.z, sim.player.z, 8, dt);
+    }
     this.shake = Math.max(0, this.shake - dt * 1.4);
     const sx = (R() - 0.5) * this.shake, sy = (R() - 0.5) * this.shake;
-    this.camera.position.set(this.camTarget.x + sx, this.camDist * 0.8 + sy, this.camTarget.z + this.camDist * 0.6);
+    const cd = this.camDist * this.zoom;
+    this.camera.position.set(this.camTarget.x + sx, cd * 0.8 + sy, this.camTarget.z + cd * 0.6);
     this.camera.lookAt(this.camTarget.x + sx, 1 + sy, this.camTarget.z);
   }
 
@@ -501,7 +561,8 @@ export class View {
     this.camera.aspect = w / h;
     this.camDist = w < h ? 28 : 21;
     this.camera.updateProjectionMatrix();
-    this.particles.setScale((h * pixelRatio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360)) * 0.5);
+    const ps = (h * pixelRatio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360)) * 0.5;
+    this.particles.setScale(ps); this.smoke.setScale(ps);
   }
 
   /** Punto del suelo (y=0) bajo una posición de pantalla. */
@@ -522,6 +583,6 @@ export class View {
 
   info(): { calls: number; triangles: number; particles: number } {
     const r = this.renderer.info.render;
-    return { calls: r.calls, triangles: r.triangles, particles: this.particles.alive };
+    return { calls: r.calls, triangles: r.triangles, particles: this.particles.alive + this.smoke.alive };
   }
 }

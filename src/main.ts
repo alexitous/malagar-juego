@@ -132,8 +132,11 @@ const lab = {
   cast: (i: number, x: number, z: number) => sim.cast(i, x, z),
   move: (x: number, z: number) => { sim.player.target = { x, z }; },
   spawn: (kind: 0 | 1, x: number, z: number, hp?: number) => sim.spawnEnemy(kind, x, z, hp).id,
-  reset: (seed = 1, auto = false) => reset(seed, auto),
+  reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; reset(seed, auto); },
   select: (i: number) => hud.select(i),
+  hydraCds: () => sim.hydras[0]?.cds ?? null,
+  /** Acerca (<1) o aleja la cámara y la centra en un punto; solo para capturas. */
+  zoom: (k: number, x?: number, z?: number) => { view.zoom = k; view.focus = x === undefined ? null : { x, z: z ?? 0 }; },
   screen: (x: number, z: number, y = 0) => view.screenPoint(x, y, z),
   ground: (cx: number, cy: number) => view.groundPoint(cx, cy),
   state: () => ({
@@ -155,7 +158,7 @@ const lab = {
 view.load(import.meta.env.BASE_URL).then(() => {
   document.getElementById('loading')!.remove();
   view.snapCamera();
-  if (capture) { sim.autoSpawn = false; lab.step(STEP, 1); }
+  if (capture) { sim.autoSpawn = false; document.getElementById('help')!.style.display = 'none'; lab.step(STEP, 1); }
   else requestAnimationFrame((t) => { last = t; frame(t); });
   lab.ready = true;
 }).catch((err) => {

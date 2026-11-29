@@ -69,6 +69,9 @@ s = await ev(page, () => {
 check('muro: avanza hacia donde se lanza', s.ok && s.b.walls[0] && s.b.walls[0].x > s.a.walls[0].x + 4, `${s.a.walls[0]?.x.toFixed(1)} -> ${s.b.walls[0]?.x.toFixed(1)}`);
 check('muro: deja rastro de llamas', s.b.zones.filter((z) => z.kind === 'trail').length >= 6, `zonas=${s.b.zones.length}`);
 await shot(page, '2_muro');
+await ev(page, () => { const w = lab.state().walls[0]; lab.zoom(0.6, w.x - 3, w.z); lab.step(1 / 60, 1); });
+await shot(page, '2b_muro_cerca');
+await ev(page, () => lab.zoom(1));
 
 // 3. tornado
 s = await ev(page, () => {
@@ -78,8 +81,11 @@ s = await ev(page, () => {
   return { ok, lats };
 });
 check('tornado: zigzag a ambos lados', s.ok && Math.max(...s.lats) > 2 && Math.min(...s.lats) < -2, s.lats.map((v) => v.toFixed(1)).join(' '));
-await ev(page, () => { lab.reset(1, false); lab.spawn(0, -7, -2, 500); lab.cast(2, -6, -1); lab.step(1 / 60, 70); });
+await ev(page, () => { lab.reset(1, false); lab.spawn(0, 7, 3, 500); lab.cast(2, 6, 2); lab.step(1 / 60, 75); });
 await shot(page, '3_tornado');
+await ev(page, () => { const t = lab.state().tornados[0]; lab.zoom(0.55, t.x, t.z - 1); lab.step(1 / 60, 1); });
+await shot(page, '3b_tornado_cerca');
+await ev(page, () => lab.zoom(1));
 
 // 4. hidra
 s = await ev(page, () => {
@@ -89,6 +95,11 @@ s = await ev(page, () => {
 });
 check('hidra: aparece donde se elige y dispara', s.ok && s.st.hydras.length === 1 && Math.hypot(s.st.hydras[0].x - 4, s.st.hydras[0].z + 3) < 0.1 && s.st.hydras[0].shots >= 3, `disparos=${s.st.hydras[0]?.shots}`);
 await shot(page, '4_hidra');
+await ev(page, () => { lab.zoom(0.5, 4.5, -1.5); lab.step(1 / 60, 1); });
+await shot(page, '4b_hidra_cerca');
+await ev(page, () => { lab.zoom(0.75, 4.5, -1.2); for (let i = 0; i < 90; i++) { lab.step(1 / 60, 1, false); const h = lab.hydraCds(); if (h && Math.min(...h) < 0.12 && Math.min(...h) > 0.02) break; } lab.step(1 / 60, 1); });
+await shot(page, '4c_hidra_carga');
+await ev(page, () => lab.zoom(1));
 s = await ev(page, () => { lab.step(1 / 60, 60 * 27, false); const a = lab.state().hydras.length; lab.step(1 / 60, 60 * 1, false); return { a, b: lab.state().hydras.length }; });
 check('hidra: dura 30 s', s.a === 1 && s.b === 0, `a los 29.5s=${s.a} a los 30.5s=${s.b}`);
 

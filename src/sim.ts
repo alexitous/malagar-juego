@@ -22,6 +22,7 @@ export const SPELLS: SpellDef[] = [
 ];
 
 export const HYDRA_LIFE = 30;
+export const HYDRA_INTERVAL = 1.4;
 export const METEOR_COUNT = 14;
 export const METEOR_RADIUS = 6.5;
 
@@ -69,6 +70,17 @@ export interface Tornado {
 }
 export interface Hydra {
   id: number; x: number; z: number; yaw: number; t: number; life: number; cds: number[]; aims: number[]; shots: number;
+  hasTarget: boolean;
+}
+/** Posición de reposo de la cabeza k de una hidra (la vista le añade balanceo). */
+export function hydraHead(h: Hydra, k: number): { x: number; y: number; z: number } {
+  // las tres cabezas forman un abanico de cara al objetivo; la central va más alta
+  const a = h.aims[k], side = (k - 1) * 1.55;
+  return {
+    x: h.x + Math.sin(a) * (k === 1 ? 1.7 : 1.2) + Math.cos(a) * side,
+    y: k === 1 ? 3.8 : 2.8,
+    z: h.z + Math.cos(a) * (k === 1 ? 1.7 : 1.2) - Math.sin(a) * side,
+  };
 }
 export interface Storm { id: number; x: number; z: number; r: number; t: number; dur: number; spawned: number }
 
@@ -205,7 +217,7 @@ export class Sim {
       case 'hydra':
         this.hydras.push({
           id: this.nextId++, x: px, z: pz, yaw: p.yaw + Math.PI, t: 0, life: HYDRA_LIFE, cds: [0.2, 0.65, 1.1],
-          aims: [p.yaw + Math.PI - 1.1, p.yaw + Math.PI, p.yaw + Math.PI + 1.1], shots: 0,
+          aims: [p.yaw + Math.PI, p.yaw + Math.PI, p.yaw + Math.PI], shots: 0, hasTarget: false,
         });
         break;
       case 'meteors':
@@ -361,27 +373,34 @@ export class Sim {
     // --- hidras: 3 cabezas que disparan bolas de fuego ---
     for (const h of this.hydras) {
       h.t += dt;
+      let best: Enemy | null = null, bd = 17;
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        const d = Math.hypot(e.x - h.x, e.z - h.z);
+        if (d < bd) { bd = d; best = e; }
+      }
+      h.hasTarget = !!best;
+      if (best) {
+        // las cabezas giran hacia el objetivo, no saltan
+        const want = Math.atan2(best.x - h.x, best.z - h.z);
+        for (let k = 0; k < 3; k++) {
+          let d = want - h.aims[k];
+          d = Math.atan2(Math.sin(d), Math.cos(d));
+          h.aims[k] += Math.max(-7 * dt, Math.min(7 * dt, d));
+        }
+      }
       if (h.t < 0.8 || h.t > h.life - 0.6) continue;
       for (let k = 0; k < 3; k++) {
         h.cds[k] -= dt;
         if (h.cds[k] > 0) continue;
-        let best: Enemy | null = null, bd = 17;
-        for (const e of this.enemies) {
-          if (e.dead) continue;
-          const d = Math.hypot(e.x - h.x, e.z - h.z);
-          if (d < bd) { bd = d; best = e; }
-        }
         if (!best) { h.cds[k] = 0.25; continue; }
-        h.cds[k] = 1.4;
+        h.cds[k] = HYDRA_INTERVAL;
         h.shots++;
-        const yaw = Math.atan2(best.x - h.x, best.z - h.z);
-        h.aims[k] = yaw;
-        const base = h.yaw + (k - 1) * 1.1;
-        const sx = h.x + Math.sin(base) * 1.7, sz = h.z + Math.cos(base) * 1.7;
-        const len = Math.hypot(best.x - sx, best.z - sz);
+        const m = hydraHead(h, k);
+        const len = Math.hypot(best.x - m.x, best.z - m.z);
         this.projectiles.push({
-          id: this.nextId++, kind: 'hydrabolt', sx, sy: 2.9, sz, tx: best.x, tz: best.z, t: 0,
-          dur: Math.max(0.12, len / 20), arc: 0.4, r: 1.6, dmg: 20, x: sx, y: 2.9, z: sz,
+          id: this.nextId++, kind: 'hydrabolt', sx: m.x, sy: m.y, sz: m.z, tx: best.x, tz: best.z, t: 0,
+          dur: Math.max(0.12, len / 20), arc: 0.4, r: 1.6, dmg: 20, x: m.x, y: m.y, z: m.z,
         });
       }
     }

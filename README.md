@@ -19,7 +19,8 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 - `src/sim.ts`: simulación pura (jugador, enemigos, hechizos, daño). Sin three ni DOM.
 - `src/sim.test.ts`: pruebas de cada hechizo y de las reglas.
 - `src/view.ts`: escena, personaje con animación por huesos, enemigos y efectos.
-- `src/fx.ts`: partículas, calcos del suelo y materiales de fuego.
+- `src/fx.ts`: partículas de fuego y humo, calcos del suelo, halos, lenguas de fuego, explosiones y materiales.
+- `src/hydra.ts`: hidra (cuellos en tubo sobre una curva, cabezas con mandíbula, púas).
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.
@@ -35,7 +36,7 @@ npm run shot      # prueba de humo sobre dist/ (o `node tools/shot.mjs https://�
 ## Para agentes
 - `?capture` detiene el reloj y desactiva las oleadas; `?shot` oculta la interfaz; `?seed=N` fija la semilla.
 - `window.lab`: `ready`, `step(dt, n, render)`, `cast(i, x, z)`, `move(x, z)`, `spawn(kind, x, z, hp)`,
-  `reset(seed, oleadas)`, `select(i)`, `screen(x, z)`, `ground(cx, cy)`, `state()`.
-- Presupuestos: 5000 partículas en un solo `Points`, 320 calcos, 48 enemigos por tipo, menos de 40 llamadas de dibujo.
+  `reset(seed, oleadas)`, `select(i)`, `zoom(k, x, z)`, `screen(x, z)`, `ground(cx, cy)`, `state()`.
+- Presupuestos: 5000 partículas de fuego y 700 de humo, 320 calcos, 128 halos, 400 llamas, 48 enemigos por tipo, menos de 40 llamadas de dibujo.
   No subirlos sin medir en un móvil real.
 - Los valores de daño, coste y duración están en `SPELLS` y en `Sim.cast` (`src/sim.ts`).

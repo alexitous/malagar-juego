@@ -1,0 +1,225 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Flames, Glows, Particles, emberMaterial, hydraNeckMaterial } from './fx';
+import { HYDRA_INTERVAL, Hydra, hydraHead } from './sim';
+
+const RINGS = 18, SIDES = 8, RV = SIDES + 1, MAX_NECKS = 12;
+const R = Math.random;
+const rr = (a: number, b: number) => a + R() * (b - a);
+
+/** Colorea una pieza; con tip se hace un degradado de la base (y mínima) a la punta (y máxima). */
+function part(g: THREE.BufferGeometry, c: [number, number, number], tip?: [number, number, number]): THREE.BufferGeometry {
+  const pos = g.attributes.position, n = pos.count, a = new Float32Array(n * 3);
+  g.computeBoundingBox();
+  const y0 = g.boundingBox!.min.y, y1 = g.boundingBox!.max.y;
+  for (let i = 0; i < n; i++) {
+    const u = tip ? Math.pow((pos.getY(i) - y0) / Math.max(1e-6, y1 - y0), 1.5) : 0;
+    for (let k = 0; k < 3; k++) a[i * 3 + k] = tip ? c[k] + (tip[k] - c[k]) * u : c[k];
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return g.index ? g.toNonIndexed() : g;
+}
+
+const CRUST: [number, number, number] = [0.17, 0.035, 0.02];
+const DARK: [number, number, number] = [0.075, 0.018, 0.012];
+const BONE: [number, number, number] = [1.05, 0.9, 0.62];
+const HOT: [number, number, number] = [1.1, 0.3, 0.03];
+
+/** Cabeza de dragón mirando a +Z, con el origen en la unión con el cuello. */
+function headGeometry(): THREE.BufferGeometry {
+  const p: THREE.BufferGeometry[] = [];
+  p.push(part(new THREE.SphereGeometry(0.34, 12, 9).scale(1, 0.82, 1.25).translate(0, 0.05, 0.2), CRUST));
+  p.push(part(new THREE.SphereGeometry(1, 12, 8).scale(0.25, 0.15, 0.62).translate(0, 0.07, 0.78), CRUST));
+  p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.17, 0.1, 0.2).translate(0, 0.1, 1.25), DARK));
+  p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.19, 0.03, 0.5).translate(0, -0.05, 0.8), [2.4, 0.9, 0.12]));
+  for (const s of [-1, 1]) {
+    p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.13, 0.06, 0.24).rotateZ(-0.35 * s).translate(0.2 * s, 0.25, 0.44), DARK));
+    p.push(part(new THREE.SphereGeometry(0.085, 8, 6).translate(0.215 * s, 0.215, 0.56), [3.4, 2.6, 0.8]));
+    // cuernos hacia atrás y cuernos de mejilla
+    p.push(part(new THREE.ConeGeometry(0.11, 1.2, 6).translate(0, 0.6, 0), DARK, HOT).rotateX(-1.15).rotateZ(-0.28 * s).translate(0.22 * s, 0.26, -0.05));
+    p.push(part(new THREE.ConeGeometry(0.07, 0.5, 5).translate(0, 0.25, 0), DARK, HOT).rotateX(-1.4).rotateZ(-1.0 * s).translate(0.27 * s, 0.02, 0.05));
+    p.push(part(new THREE.SphereGeometry(0.035, 6, 4).translate(0.06 * s, 0.13, 1.2), [2.2, 0.8, 0.1]));
+    for (let i = 0; i < 5; i++) {
+      p.push(part(new THREE.ConeGeometry(0.035, 0.17 - i * 0.012, 4).rotateX(Math.PI).translate((0.22 - i * 0.028) * s, -0.11, 0.5 + i * 0.16), BONE));
+    }
+  }
+  p.push(part(new THREE.SphereGeometry(1, 6, 4).scale(0.035, 0.03, 0.42).translate(0, 0.335, 0.2), [2.2, 0.7, 0.08]));
+  p.push(part(new THREE.SphereGeometry(1, 6, 4).scale(0.03, 0.03, 0.4).translate(0, 0.215, 0.85), [2.2, 0.7, 0.08]));
+  for (let i = 0; i < 4; i++) {
+    p.push(part(new THREE.ConeGeometry(0.06, 0.34 + (i === 1 ? 0.12 : 0), 5).translate(0, 0.17, 0), DARK, HOT).rotateX(-0.75).translate(0, 0.28, 0.42 - i * 0.2));
+  }
+  return mergeGeometries(p)!;
+}
+
+/** Mandíbula inferior, con el origen en la bisagra. */
+function jawGeometry(): THREE.BufferGeometry {
+  const p: THREE.BufferGeometry[] = [];
+  p.push(part(new THREE.SphereGeometry(1, 12, 8).scale(0.23, 0.1, 0.6).translate(0, -0.06, 0.56), DARK));
+  p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.17, 0.03, 0.45).translate(0, 0.03, 0.58), [2.3, 0.75, 0.08]));
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+    p.push(part(new THREE.ConeGeometry(0.035, 0.16 - i * 0.012, 4).translate((0.2 - i * 0.03) * s, 0.08, 0.4 + i * 0.17), BONE));
+  }
+  return mergeGeometries(p)!;
+}
+
+/** Hidras: cuellos como tubos que siguen una curva, cabezas con mandíbula y púas dorsales. */
+export class HydraView {
+  readonly group = new THREE.Group();
+  private geo = new THREE.BufferGeometry();
+  private pos: Float32Array; private nor: Float32Array; private heat: Float32Array;
+  private neckMat = hydraNeckMaterial();
+  private heads: THREE.InstancedMesh; private jaws: THREE.InstancedMesh; private spikes: THREE.InstancedMesh;
+  private known = new Set<number>();
+  private m = new THREE.Matrix4(); private m2 = new THREE.Matrix4(); private q = new THREE.Quaternion();
+  private v = new THREE.Vector3(); private s = new THREE.Vector3(); private c = new THREE.Color();
+  private bx = new THREE.Vector3(); private by = new THREE.Vector3(); private bz = new THREE.Vector3();
+
+  constructor() {
+    const nv = MAX_NECKS * RINGS * RV;
+    this.pos = new Float32Array(nv * 3); this.nor = new Float32Array(nv * 3); this.heat = new Float32Array(nv);
+    const uv = new Float32Array(nv * 2);
+    const idx: number[] = [];
+    for (let n = 0; n < MAX_NECKS; n++) {
+      const base = n * RINGS * RV;
+      for (let i = 0; i < RINGS; i++) for (let j = 0; j < RV; j++) {
+        uv[(base + i * RV + j) * 2] = i / (RINGS - 1);
+        uv[(base + i * RV + j) * 2 + 1] = j / SIDES;
+        if (i < RINGS - 1 && j < SIDES) {
+          const a = base + i * RV + j, b = a + RV;
+          idx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+      }
+    }
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('aHeat', new THREE.BufferAttribute(this.heat, 1).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    this.geo.setIndex(idx);
+    const necks = new THREE.Mesh(this.geo, this.neckMat);
+    necks.frustumCulled = false;
+    const mat = emberMaterial();
+    const mk = (g: THREE.BufferGeometry, cap: number) => {
+      const im = new THREE.InstancedMesh(g, mat, cap);
+      im.frustumCulled = false; im.count = 0; im.setColorAt(0, this.c.setScalar(1));
+      return im;
+    };
+    this.heads = mk(headGeometry(), MAX_NECKS);
+    this.jaws = mk(jawGeometry(), MAX_NECKS);
+    this.spikes = mk(part(new THREE.ConeGeometry(0.085, 0.5, 5).translate(0, 0.25, 0), DARK, [0.9, 0.22, 0.02]), MAX_NECKS * RINGS);
+    this.group.add(necks, this.heads, this.jaws, this.spikes);
+  }
+
+  /** Devuelve las hidras recién aparecidas para que la vista haga la erupción. */
+  update(hydras: Hydra[], t: number, fx: { P: Particles; G: Glows; F: Flames }): Hydra[] {
+    const fresh: Hydra[] = [];
+    const ids = new Set(hydras.map((h) => h.id));
+    for (const id of this.known) if (!ids.has(id)) this.known.delete(id);
+    this.neckMat.uniforms.uTime.value = t;
+    let neck = 0, spike = 0;
+    for (const h of hydras) {
+      if (!this.known.has(h.id)) { this.known.add(h.id); fresh.push(h); }
+      const r0 = Math.min(1, h.t / 0.9);
+      const rise = (1 - Math.pow(1 - r0, 3)) * Math.min(1, Math.max(0, (h.life - h.t) / 0.6));
+      const active = h.t >= 0.8 && h.t <= h.life - 0.6;
+      for (let k = 0; k < 3 && neck < MAX_NECKS; k++, neck++) {
+        const cd = h.cds[k];
+        const charge = active && h.hasTarget ? Math.max(0, Math.min(1, 1 - cd / 0.5)) : 0;
+        const since = HYDRA_INTERVAL - cd;
+        const lunge = h.shots > 0 && since >= 0 && since < 0.28 ? 1 - since / 0.28 : 0;
+        const a0 = h.aims[k], side = k - 1;
+        const a = a0 + side * 0.22; // las laterales miran algo hacia fuera
+        const adx = Math.sin(a), adz = Math.cos(a);
+        // base del cuello: detrás del centro y abierta hacia los lados
+        const bdx = -Math.sin(a0) * 0.5 + Math.cos(a0) * side * 1.3, bdz = -Math.cos(a0) * 0.5 - Math.sin(a0) * side * 1.3;
+        const hh = hydraHead(h, k);
+        const ph = t * 1.6 + k * 2.1 + h.id;
+        const push = lunge * 0.7 - charge * 0.45;
+        const swx = Math.sin(ph) * 0.16, swy = Math.sin(ph * 1.3) * 0.12 + charge * 0.2 - lunge * 0.15;
+        const hSc = 0.35 + 0.65 * rise;
+        // puntos de control de la curva (Bézier cúbica)
+        const p0x = h.x + bdx * 0.45, p0z = h.z + bdz * 0.45, p0y = -0.5;
+        const p3x = p0x + (hh.x + adx * push + adz * swx - p0x) * hSc, p3y = (hh.y + swy) * rise, p3z = p0z + (hh.z + adz * push - adx * swx - p0z) * hSc;
+        const pitch = 0.3 + charge * 0.12 - lunge * 0.1;
+        const fx_ = adx * Math.cos(pitch), fy = -Math.sin(pitch), fz = adz * Math.cos(pitch);
+        const p1x = p0x + (bdx * 0.9 - adx * 1.1 + Math.sin(ph * 0.8) * 0.25) * hSc, p1y = (k === 1 ? 3.6 : 2.5) * rise, p1z = p0z + (bdz * 0.9 - adz * 1.1 + Math.cos(ph * 0.7) * 0.25) * hSc;
+        const p2x = p3x - fx_ * 1.5 * hSc, p2y = p3y - fy * 1.5 * rise + 0.5 * rise, p2z = p3z - fz * 1.5 * hSc;
+        // marco inicial: lateral perpendicular a la puntería
+        let sx = adz, sy = 0, sz = -adx;
+        let tx = 0, ty = 1, tz = 0, cx = 0, cy = 0, cz = 0;
+        const base = neck * RINGS * RV;
+        for (let i = 0; i < RINGS; i++) {
+          const u = i / (RINGS - 1), w = 1 - u;
+          const b0 = w * w * w, b1 = 3 * w * w * u, b2 = 3 * w * u * u, b3 = u * u * u;
+          cx = b0 * p0x + b1 * p1x + b2 * p2x + b3 * p3x;
+          cy = b0 * p0y + b1 * p1y + b2 * p2y + b3 * p3y;
+          cz = b0 * p0z + b1 * p1z + b2 * p2z + b3 * p3z;
+          const d0 = 3 * w * w, d1 = 6 * w * u, d2 = 3 * u * u;
+          tx = d0 * (p1x - p0x) + d1 * (p2x - p1x) + d2 * (p3x - p2x);
+          ty = d0 * (p1y - p0y) + d1 * (p2y - p1y) + d2 * (p3y - p2y);
+          tz = d0 * (p1z - p0z) + d1 * (p2z - p1z) + d2 * (p3z - p2z);
+          const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+          // transporte paralelo del lateral para que el tubo no se retuerza
+          const dot = sx * tx + sy * ty + sz * tz;
+          sx -= tx * dot; sy -= ty * dot; sz -= tz * dot;
+          const sl = Math.hypot(sx, sy, sz) || 1; sx /= sl; sy /= sl; sz /= sl;
+          const nx = ty * sz - tz * sy, ny = tz * sx - tx * sz, nz = tx * sy - ty * sx; // dorsal
+          const bulge = charge > 0.02 ? Math.exp(-Math.pow((u - charge) / 0.13, 2)) * (0.4 + charge * 0.6) : 0;
+          const rad = (0.47 - 0.2 * Math.pow(u, 0.8) + bulge * 0.14 + Math.sin(u * 9 - t * 3 + k) * 0.012) * (0.4 + 0.6 * rise);
+          for (let j = 0; j < RV; j++) {
+            const ang = (j / SIDES) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+            const ox = sx * ca + nx * sa, oy = sy * ca + ny * sa, oz = sz * ca + nz * sa;
+            const o = (base + i * RV + j) * 3;
+            this.pos[o] = cx + ox * rad; this.pos[o + 1] = cy + oy * rad; this.pos[o + 2] = cz + oz * rad;
+            this.nor[o] = ox; this.nor[o + 1] = oy; this.nor[o + 2] = oz;
+            this.heat[base + i * RV + j] = bulge;
+          }
+          // púas dorsales
+          if (i > 1 && i < RINGS - 1 && rise > 0.3) {
+            this.bx.set(sx, sy, sz); this.by.set(nx - tx * 0.6, ny - ty * 0.6, nz - tz * 0.6).normalize();
+            this.bz.crossVectors(this.bx, this.by);
+            const sc = (0.75 + 0.5 * Math.sin(u * Math.PI)) * rise * (1 + bulge * 0.5);
+            this.m.makeBasis(this.bx, this.by, this.bz).scale(this.s.set(sc, sc * 1.25, sc)).setPosition(cx + nx * rad * 0.8, cy + ny * rad * 0.8, cz + nz * rad * 0.8);
+            this.spikes.setMatrixAt(spike, this.m);
+            this.spikes.setColorAt(spike, this.c.setScalar(1 + bulge * 1.5));
+            spike++;
+            if (i % 5 === 3) fx.F.add(cx + nx * rad, cz + nz * rad, 0.6 * rise, (0.7 + bulge) * rise, 0.3, h.id + k * 3 + i, cy + ny * rad);
+            if (R() < 0.03) fx.P.emit(cx, cy, cz, rr(-0.4, 0.4), rr(0.5, 1.6), rr(-0.4, 0.4), rr(0.3, 0.6), rr(0.6, 1.1), 0);
+          }
+        }
+        // cabeza y mandíbula sobre el último marco
+        const hs = 1.3 * (0.3 + 0.7 * rise);
+        this.bz.set(fx_, fy, fz).normalize();
+        this.bx.set(sx, sy, sz); this.bx.addScaledVector(this.bz, -this.bx.dot(this.bz)).normalize();
+        this.by.crossVectors(this.bz, this.bx);
+        this.m.makeBasis(this.bx, this.by, this.bz).scale(this.s.setScalar(hs)).setPosition(cx, cy, cz);
+        this.heads.setMatrixAt(neck, this.m);
+        this.heads.setColorAt(neck, this.c.setScalar(1 + charge * 0.9 + lunge * 0.6));
+        const open = 0.1 + 0.07 * Math.sin(ph * 1.7) + 0.8 * Math.max(charge * charge, lunge);
+        this.m2.makeRotationX(open).setPosition(0, -0.1, 0.2);
+        this.m.multiply(this.m2);
+        this.jaws.setMatrixAt(neck, this.m);
+        this.jaws.setColorAt(neck, this.c.setScalar(1 + charge * 1.2 + lunge * 0.8));
+        // fuego en la boca
+        const mx = cx + this.bz.x * 1.0 * hs, my = cy + this.bz.y * 1.0 * hs - 0.12, mz = cz + this.bz.z * 1.0 * hs;
+        fx.G.add(mx, my, mz, 0.9 + charge * 2.2 + lunge * 2.6, 1, 0.5, 0.12, (0.12 + charge * 0.5 + lunge * 0.5) * rise);
+        if (charge > 0.15) for (let n = 0; n < 2; n++) {
+          const a2 = R() * 6.28, d = rr(0.3, 0.7);
+          fx.P.emit(mx + Math.cos(a2) * d, my + rr(-0.3, 0.3), mz + Math.sin(a2) * d, -Math.cos(a2) * d * 4, rr(-0.5, 0.5), -Math.sin(a2) * d * 4, 0.16, rr(0.4, 0.9), 0);
+        }
+        if (lunge > 0.55) for (let n = 0; n < 5; n++) {
+          fx.P.emit(mx, my, mz, this.bz.x * rr(4, 11) + rr(-1.5, 1.5), this.bz.y * rr(2, 6) + rr(-1, 1.5), this.bz.z * rr(4, 11) + rr(-1.5, 1.5), rr(0.15, 0.4), rr(0.8, 1.7), 0);
+        }
+        if (R() < 0.25) fx.P.emit(mx, my, mz, this.bz.x * rr(0.5, 2), rr(0.4, 1.4), this.bz.z * rr(0.5, 2), rr(0.2, 0.45), rr(0.5, 0.9), 0);
+      }
+    }
+    this.geo.setDrawRange(0, neck * (RINGS - 1) * SIDES * 6);
+    this.geo.attributes.position.needsUpdate = true;
+    this.geo.attributes.normal.needsUpdate = true;
+    this.geo.attributes.aHeat.needsUpdate = true;
+    for (const [im, n] of [[this.heads, neck], [this.jaws, neck], [this.spikes, spike]] as [THREE.InstancedMesh, number][]) {
+      im.count = n; im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    }
+    return fresh;
+  }
+}
