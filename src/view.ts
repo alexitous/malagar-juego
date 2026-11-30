@@ -186,7 +186,7 @@ export class View {
 
   async load(base: string): Promise<void> {
     const loader = new GLTFLoader();
-    const [body, sword] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), this.loadStreet(base, loader)]);
+    const [body, sword] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), this.loadStreet(base, loader), this.hydra.load(base, loader)]);
     this.model.add(body.scene);
     body.scene.updateMatrixWorld(true);
     body.scene.traverse((o) => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Flames, Glows, Particles, emberMaterial, hydraNeckMaterial } from './fx';
 import { HYDRA_INTERVAL, Hydra, hydraHead } from './sim';
 
@@ -20,46 +20,47 @@ function part(g: THREE.BufferGeometry, c: [number, number, number], tip?: [numbe
   return g.index ? g.toNonIndexed() : g;
 }
 
-const CRUST: [number, number, number] = [0.17, 0.035, 0.02];
 const DARK: [number, number, number] = [0.075, 0.018, 0.012];
-const BONE: [number, number, number] = [1.05, 0.9, 0.62];
 const HOT: [number, number, number] = [1.1, 0.3, 0.03];
 
-/** Cabeza de dragón mirando a +Z, con el origen en la unión con el cuello. */
-function headGeometry(): THREE.BufferGeometry {
-  const p: THREE.BufferGeometry[] = [];
-  p.push(part(new THREE.SphereGeometry(0.34, 12, 9).scale(1, 0.82, 1.25).translate(0, 0.05, 0.2), CRUST));
-  p.push(part(new THREE.SphereGeometry(1, 12, 8).scale(0.25, 0.15, 0.62).translate(0, 0.07, 0.78), CRUST));
-  p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.17, 0.1, 0.2).translate(0, 0.1, 1.25), DARK));
-  p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.19, 0.03, 0.5).translate(0, -0.05, 0.8), [2.4, 0.9, 0.12]));
-  for (const s of [-1, 1]) {
-    p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.13, 0.06, 0.24).rotateZ(-0.35 * s).translate(0.2 * s, 0.25, 0.44), DARK));
-    p.push(part(new THREE.SphereGeometry(0.085, 8, 6).translate(0.215 * s, 0.215, 0.56), [3.4, 2.6, 0.8]));
-    // cuernos hacia atrás y cuernos de mejilla
-    p.push(part(new THREE.ConeGeometry(0.11, 1.2, 6).translate(0, 0.6, 0), DARK, HOT).rotateX(-1.15).rotateZ(-0.28 * s).translate(0.22 * s, 0.26, -0.05));
-    p.push(part(new THREE.ConeGeometry(0.07, 0.5, 5).translate(0, 0.25, 0), DARK, HOT).rotateX(-1.4).rotateZ(-1.0 * s).translate(0.27 * s, 0.02, 0.05));
-    p.push(part(new THREE.SphereGeometry(0.035, 6, 4).translate(0.06 * s, 0.13, 1.2), [2.2, 0.8, 0.1]));
-    for (let i = 0; i < 5; i++) {
-      p.push(part(new THREE.ConeGeometry(0.035, 0.17 - i * 0.012, 4).rotateX(Math.PI).translate((0.22 - i * 0.028) * s, -0.11, 0.5 + i * 0.16), BONE));
-    }
-  }
-  p.push(part(new THREE.SphereGeometry(1, 6, 4).scale(0.035, 0.03, 0.42).translate(0, 0.335, 0.2), [2.2, 0.7, 0.08]));
-  p.push(part(new THREE.SphereGeometry(1, 6, 4).scale(0.03, 0.03, 0.4).translate(0, 0.215, 0.85), [2.2, 0.7, 0.08]));
-  for (let i = 0; i < 4; i++) {
-    p.push(part(new THREE.ConeGeometry(0.06, 0.34 + (i === 1 ? 0.12 : 0), 5).translate(0, 0.17, 0), DARK, HOT).rotateX(-0.75).translate(0, 0.28, 0.42 - i * 0.2));
-  }
-  return mergeGeometries(p)!;
-}
-
-/** Mandíbula inferior, con el origen en la bisagra. */
-function jawGeometry(): THREE.BufferGeometry {
-  const p: THREE.BufferGeometry[] = [];
-  p.push(part(new THREE.SphereGeometry(1, 12, 8).scale(0.23, 0.1, 0.6).translate(0, -0.06, 0.56), DARK));
-  p.push(part(new THREE.SphereGeometry(1, 8, 6).scale(0.17, 0.03, 0.45).translate(0, 0.03, 0.58), [2.3, 0.75, 0.08]));
-  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
-    p.push(part(new THREE.ConeGeometry(0.035, 0.16 - i * 0.012, 4).translate((0.2 - i * 0.03) * s, 0.08, 0.4 + i * 0.17), BONE));
-  }
-  return mergeGeometries(p)!;
+/** Material de cabeza y mandíbula: modelo esculpido con mapas horneados (color, normales, AO/lava/incandescente). */
+function headMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, tColor: { value: color }, tNormal: { value: normal }, tMask: { value: mask } },
+    vertexShader: /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
+      void main(){ vUv=uv; vHeat=instanceColor.r-1.;
+        vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vW=w.xyz;
+        vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: /* glsl */ `uniform float uTime; uniform sampler2D tColor, tNormal, tMask;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
+      void main(){
+        vec3 base=texture2D(tColor,vUv).rgb; vec3 mk=texture2D(tMask,vUv).rgb; vec3 tn=texture2D(tNormal,vUv).xyz*2.-1.;
+        // normal del mapa sin tangentes: base a partir de las derivadas en pantalla
+        vec3 Ng=normalize(vN); vec3 q0=dFdx(vW), q1=dFdy(vW); vec2 s0=dFdx(vUv), s1=dFdy(vUv);
+        vec3 q1p=cross(q1,Ng), q0p=cross(Ng,q0); vec3 T=q1p*s0.x+q0p*s1.x, B=q1p*s0.y+q0p*s1.y;
+        float det=max(dot(T,T),dot(B,B)); float sc=det==0.?0.:inversesqrt(det);
+        vec3 N=normalize(T*(tn.x*sc)+B*(tn.y*sc)+Ng*tn.z);
+        vec3 V=normalize(cameraPosition-vW);
+        float heat=clamp(vHeat,0.,1.5);
+        vec3 L1=normalize(vec3(-.35,.8,.5));                       // luna
+        vec3 lit=vec3(.15,.16,.22)*(.5+.5*N.y)                     // cielo
+          + vec3(.4,.45,.62)*max(dot(N,L1),0.)
+          + vec3(1.,.36,.08)*max(-N.y*.8+.25,0.)*(.9+heat)         // resplandor de la lava de abajo
+          + vec3(1.,.5,.15)*max(dot(N,V),0.)*.18*heat;
+        vec3 col=base*lit*(.3+.7*mk.r)*1.5;
+        vec3 H=normalize(L1+V); col+=vec3(.5,.55,.7)*pow(max(dot(N,H),0.),28.)*.22*mk.r;        // brillo de roca húmeda
+        col+=vec3(1.,.34,.06)*pow(1.-max(dot(N,V),0.),3.)*(.22+.35*heat)*mk.r;                 // contraluz cálido
+        float fl=.75+.25*sin(uTime*5.+vUv.x*40.+vUv.y*31.);
+        vec3 lava=mix(vec3(1.,.2,.02),vec3(1.,.72,.2),clamp(mk.g*.6+heat*.5,0.,1.));
+        col+=lava*mk.g*fl*(1.3+2.4*heat);                                                    // surcos entre escamas
+        float eye=step(.75,mk.b), mouth=step(.25,mk.b)*(1.-eye);
+        col+=eye*vec3(2.6,1.7,.35)*(1.+heat);
+        col+=mouth*vec3(1.,.3,.04)*(.35+2.4*heat)*fl;
+        gl_FragColor=vec4(col,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 /** Hidras: cuellos como tubos que siguen una curva, cabezas con mandíbula y púas dorsales. */
@@ -68,6 +69,7 @@ export class HydraView {
   private geo = new THREE.BufferGeometry();
   private pos: Float32Array; private nor: Float32Array; private heat: Float32Array;
   private neckMat = hydraNeckMaterial();
+  private headMat: THREE.ShaderMaterial | null = null;
   private heads: THREE.InstancedMesh; private jaws: THREE.InstancedMesh; private spikes: THREE.InstancedMesh;
   private known = new Set<number>();
   private m = new THREE.Matrix4(); private m2 = new THREE.Matrix4(); private q = new THREE.Quaternion();
@@ -103,10 +105,29 @@ export class HydraView {
       im.frustumCulled = false; im.count = 0; im.setColorAt(0, this.c.setScalar(1));
       return im;
     };
-    this.heads = mk(headGeometry(), MAX_NECKS);
-    this.jaws = mk(jawGeometry(), MAX_NECKS);
-    this.spikes = mk(part(new THREE.ConeGeometry(0.085, 0.5, 5).translate(0, 0.25, 0), DARK, [0.9, 0.22, 0.02]), MAX_NECKS * RINGS);
+    // cabeza y mandíbula llegan con load(); hasta entonces, geometría vacía
+    this.heads = mk(new THREE.BufferGeometry(), MAX_NECKS);
+    this.jaws = mk(new THREE.BufferGeometry(), MAX_NECKS);
+    this.spikes = mk(part(new THREE.ConeGeometry(0.085, 0.5, 5).translate(0, 0.25, 0), [0.05, 0.035, 0.03], [0.3, 0.1, 0.04]), MAX_NECKS * RINGS);
     this.group.add(necks, this.heads, this.jaws, this.spikes);
+  }
+
+  /** Carga la cabeza esculpida (public/hidra): dos mallas, Cabeza y Mandibula (origen en la bisagra), y sus tres texturas. */
+  async load(base: string, loader: GLTFLoader): Promise<void> {
+    const tl = new THREE.TextureLoader();
+    const tex = async (n: string, srgb: boolean) => {
+      const t = await tl.loadAsync(`${base}hidra/${n}.webp`);
+      t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4;
+      return t;
+    };
+    const [g, c, n, m] = await Promise.all([loader.loadAsync(base + 'hidra/hidra.glb'), tex('color', true), tex('normal', false), tex('mascara', false)]);
+    this.headMat = headMaterial(c, n, m);
+    g.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const im = mesh.name.startsWith('Cabeza') ? this.heads : this.jaws;
+      im.geometry = mesh.geometry; im.material = this.headMat!;
+    });
   }
 
   /** Devuelve las hidras recién aparecidas para que la vista haga la erupción. */
@@ -115,6 +136,7 @@ export class HydraView {
     const ids = new Set(hydras.map((h) => h.id));
     for (const id of this.known) if (!ids.has(id)) this.known.delete(id);
     this.neckMat.uniforms.uTime.value = t;
+    if (this.headMat) this.headMat.uniforms.uTime.value = t;
     let neck = 0, spike = 0;
     for (const h of hydras) {
       if (!this.known.has(h.id)) { this.known.add(h.id); fresh.push(h); }

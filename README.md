@@ -20,7 +20,9 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 - `src/sim.test.ts`: pruebas de cada hechizo y de las reglas.
 - `src/view.ts`: escena, personaje con animación por huesos, enemigos y efectos.
 - `src/fx.ts`: partículas de fuego y humo, calcos del suelo, halos, lenguas de fuego, explosiones y materiales.
-- `src/hydra.ts`: hidra (cuellos en tubo sobre una curva, cabezas con mandíbula, púas).
+- `src/hydra.ts`: hidra (cuellos en tubo sobre una curva, cabeza esculpida con mandíbula aparte, púas).
+- `public/hidra/`: cabeza y mandíbula (`hidra.glb`, 6.900 triángulos) con mapas horneados de color, normales y máscara (AO, lava, incandescente).
+- `tools/hidra/`: `sdf.py` esculpe la cabeza como campo de distancias, `bl_bake.py` hornea alta sobre baja en Blender, `tex.py` monta las texturas; `tools/hidra.mjs` saca capturas de cerca.
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.

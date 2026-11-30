@@ -306,18 +306,25 @@ export function hydraNeckMaterial(): THREE.ShaderMaterial {
         vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
     fragmentShader: /* glsl */ `uniform float uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vHeat; ${NOISE}
       void main(){ float u=vUv.x, v=vUv.y; vec3 N=normalize(vN);
-        vec2 g=vec2(u*13., v*8.); g.x+=step(.5,fract(g.y*.5))*.5;
-        vec2 f=abs(fract(g)-.5);
-        float groove=smoothstep(.42,.5,max(f.x,f.y));
-        float plate=1.-smoothstep(.0,.42,max(f.x,f.y));
+        // escamas: celdas de Voronoi que cierran al dar la vuelta al cuello (8 celdas en v)
+        vec2 g=vec2(u*15., v*8.); vec2 ip=floor(g), fp=fract(g); float f1=9., f2=9.;
+        for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
+          vec2 o=vec2(float(i),float(j)); vec2 c=ip+o; c.y=mod(c.y,8.);
+          vec2 r=o+vec2(hash(c),hash(c+7.3))*.8+.1-fp; float d=dot(r,r);
+          if(d<f1){ f2=f1; f1=d; } else if(d<f2){ f2=d; } }
+        float edge=sqrt(f2)-sqrt(f1);
+        float groove=1.-smoothstep(.0,.13,edge);
+        float plate=smoothstep(.05,.5,edge);
         float n=fbm(vec2(u*5.-uTime*.7, v*7.));
-        float belly=smoothstep(.2,.0,abs(v-.75));
-        float heat=groove*(.1+.9*smoothstep(.3,.7,n))+belly*(.25+.3*n)+vHeat*(.5+groove);
-        float shade=.35+.65*clamp(N.y*.6+.5,0.,1.);
-        vec3 crust=mix(vec3(.06,.016,.012), vec3(.22,.05,.025), plate*n)*shade;
-        vec3 hot=mix(vec3(1.,.16,.01), vec3(1.,.6,.12), clamp(heat*1.2-.6,0.,1.));
-        vec3 col=mix(crust, hot*1.2, clamp(heat,0.,1.));
-        col+=vec3(1.,.35,.05)*pow(1.-abs(dot(N,vV)),3.)*.3;
+        float belly=smoothstep(.22,.0,abs(v-.75));
+        float heat=groove*(.05+.85*smoothstep(.4,.75,n)+belly*.4)+vHeat*(.45+groove);
+        vec3 L1=normalize(vec3(-.35,.8,.5));
+        vec3 lit=vec3(.15,.16,.22)*(.5+.5*N.y)+vec3(.4,.45,.62)*max(dot(N,L1),0.)+vec3(1.,.36,.08)*max(-N.y*.8+.25,0.);
+        vec3 crust=mix(vec3(.1,.04,.03), vec3(.27,.115,.075), plate*(.6+.6*n))*lit*1.05*(1.-.5*groove);
+        vec3 hot=mix(vec3(1.,.18,.01), vec3(1.,.66,.16), clamp(heat*1.2-.55,0.,1.));
+        vec3 col=mix(crust, hot*1.3, clamp(heat,0.,1.));
+        col+=vec3(.5,.55,.7)*pow(max(dot(N,normalize(L1+vV)),0.),28.)*.18*plate;
+        col+=vec3(1.,.34,.06)*pow(1.-abs(dot(N,vV)),3.)*.25;
         gl_FragColor=vec4(col,1.);
         ${TONE}
       }`,
