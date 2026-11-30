@@ -28,7 +28,9 @@ Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.
-- `public/croc.glb`: modelo de los enemigos (Crocodile, 12.000 triángulos, color y normales horneados a 1024). Los dos tipos lo usan: el necrófago a 1,95 m y el bruto a 2,75 m. Se genera con `tools/enemigo/bl_enemy.py` (remallado por vóxeles + reducción + horneado desde el modelo de TRELLIS.2).
+- `public/croc.glb`: enemigos (Crocodile): 12.000 triángulos, textura de color de 2048, esqueleto de 22 huesos y 6 animaciones (`idle`, `walk`, `jog`, `attack`, `hit`, `death`). Los dos tipos lo usan: el necrófago a 1,95 m trotando y el bruto a 2,73 m caminando, más rojizo.
+- `src/crowd.ts`: al cargar reproduce las animaciones en la CPU y guarda posiciones y normales por fotograma en texturas; todos los enemigos son una sola malla instanciada que elige fotograma en el sombreador (una llamada de dibujo para todos).
+- `tools/enemigo/`: cómo se hace `croc.glb` a partir del modelo de TRELLIS.2: `bl_low.py ... voxel` (engrosado + remallado por vóxeles) → `reduce_ml.py` (reducción con pymeshlab) → `bl_low.py` (UV nuevas y color tomado del punto VISIBLE del modelo alto) → `bl_rig.py` (esqueleto, pesos por distancia con el abrigo colgando del tronco, y animaciones reorientadas desde la biblioteca de Quaternius). `tools/enemigo.mjs` saca capturas de cerca.
 - `public/calle/`: escenario (calle de poblado japonés de noche): `calle.glb` (solo geometría, 2 juegos de UV),
   texturas repetidas por material y `luz.webp` (mapa de luz horneado con la luna y los farolillos).
 - `src/calle.json`: límites jugables, obstáculos y posiciones de los faroles; lo escribe el script del escenario y lo leen `sim.ts` y `view.ts`.
@@ -37,6 +39,7 @@ Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona
 - `tools/calle.mjs`: capturas rápidas del escenario sin comprobaciones.
 
 ## Créditos
+Animaciones de los enemigos: Universal Animation Library de [Quaternius](https://quaternius.com) (CC0).
 Texturas de madera, yeso, piedra, losa, tierra, teja y bambú: [Poly Haven](https://polyhaven.com) (CC0).
 Caligrafía de rótulos, cortinas, estandartes y farolillos: fuentes Yuji Boku y Shippori Mincho (licencia OFL), dibujadas a textura con `tools/escenario/atlas.py`.
 

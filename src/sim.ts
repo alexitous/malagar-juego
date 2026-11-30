@@ -40,7 +40,11 @@ export interface Enemy {
   id: number; kind: 0 | 1; x: number; z: number; yaw: number; radius: number;
   hp: number; maxHp: number; speed: number; dmg: number;
   atkT: number; flash: number; walk: number; dead: boolean; deathT: number;
+  /** En este paso: cuerpo a cuerpo con el jugador / avanzando (para elegir animación). */
+  atk: boolean; moving: boolean;
 }
+/** Segundos que el cadáver sigue en escena (animación de muerte). */
+export const DEATH_TIME = 2.6;
 export type ProjKind = 'fireball' | 'hydrabolt' | 'meteor';
 export interface Projectile {
   id: number; kind: ProjKind; sx: number; sy: number; sz: number; tx: number; tz: number;
@@ -136,7 +140,7 @@ export class Sim {
       : { radius: 0.75, hp: 190, speed: 1.8, dmg: 16 };
     const e: Enemy = {
       id: this.nextId++, kind, x, z, yaw: 0, radius: base.radius, hp: hp ?? base.hp, maxHp: hp ?? base.hp,
-      speed: base.speed, dmg: base.dmg, atkT: 0.6, flash: 0, walk: this.rnd() * 6, dead: false, deathT: 0,
+      speed: base.speed, dmg: base.dmg, atkT: 0.6, flash: 0, walk: this.rnd() * 6, dead: false, deathT: 0, atk: false, moving: false,
     };
     this.enemies.push(e);
     return e;
@@ -291,11 +295,12 @@ export class Sim {
     // --- enemigos ---
     for (const e of this.enemies) {
       e.flash = Math.max(0, e.flash - dt);
-      if (e.dead) { e.deathT += dt; continue; }
+      if (e.dead) { e.deathT += dt; e.atk = e.moving = false; continue; }
       const dx = p.x - e.x, dz = p.z - e.z;
       const d = Math.hypot(dx, dz) || 1;
       e.yaw = Math.atan2(dx, dz);
       const reach = e.radius + 1.0;
+      e.atk = !p.dead && d <= reach; e.moving = !p.dead && d > reach;
       if (!p.dead && d > reach) {
         e.x += (dx / d) * e.speed * dt; e.z += (dz / d) * e.speed * dt;
         e.walk += e.speed * dt;
@@ -439,6 +444,6 @@ export class Sim {
       }
     }
     this.zones = this.zones.filter((z) => z.t < z.life);
-    this.enemies = this.enemies.filter((e) => !e.dead || e.deathT < 0.6);
+    this.enemies = this.enemies.filter((e) => !e.dead || e.deathT < DEATH_TIME);
   }
 }

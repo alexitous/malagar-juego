@@ -4,10 +4,13 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, skyDome, tornadoMaterial } from './fx';
 import { HydraView } from './hydra';
-import { METEOR_COUNT, STREET, Sim, SimEvent } from './sim';
+import { Crowd, Pose } from './crowd';
+import { DEATH_TIME, METEOR_COUNT, STREET, Sim, SimEvent } from './sim';
 import calle from './calle.json';
 
 const R = Math.random;
+/** Enemigos animados: segundo del clip 'attack' en que el garfio golpea; metros por ciclo de 'walk' y de 'jog'. */
+const ATTACK_HIT = 0.33, WALK_STRIDE = 1.3, JOG_STRIDE = 3.2;
 const rr = (a: number, b: number) => a + R() * (b - a);
 
 interface BoneRest { bone: THREE.Bone; rest: THREE.Quaternion; world: THREE.Quaternion; worldInv: THREE.Quaternion }
@@ -78,6 +81,9 @@ export class View {
   private bones = new Map<string, BoneRest>();
   private rootY = 0;
   private enemyMesh: THREE.InstancedMesh[] = [];
+  /** Enemigos con el modelo animado (null hasta que carga croc.glb: mientras tanto, las figuras simples). */
+  crowd: Crowd | null = null;
+  private hitT = new Map<number, { flash: number; t: number }>();
   private hpBars!: THREE.InstancedMesh;
   private orbs!: THREE.InstancedMesh;
   private rocks!: THREE.InstancedMesh;
@@ -198,7 +204,10 @@ export class View {
   async load(base: string): Promise<void> {
     const loader = new GLTFLoader();
     const [body, sword, croc] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), loader.loadAsync(base + 'croc.glb'), this.loadStreet(base, loader), this.hydra.load(base, loader)]);
-    this.useEnemyModel(croc.scene);
+    this.crowd = new Crowd(croc.scene, croc.animations, 96, ['idle', 'walk', 'jog']);
+    this.scene.add(this.crowd.mesh);
+    for (const m of this.enemyMesh) { this.scene.remove(m); m.geometry.dispose(); }
+    this.enemyMesh = [];
     this.model.add(body.scene);
     body.scene.updateMatrixWorld(true);
     body.scene.traverse((o) => {
@@ -223,24 +232,6 @@ export class View {
       this.model.add(s);
       this.model.updateMatrixWorld(true);
       hand.attach(s);
-    }
-  }
-
-  /** Los dos tipos de enemigo usan el modelo de Crocodile (altura 1 en el archivo, pies en y=0, mira a +Z):
-   *  el necrófago a tamaño de persona y el bruto más grande. El color por instancia sigue sirviendo para el destello y la muerte. */
-  private useEnemyModel(root: THREE.Object3D): void {
-    let mesh: THREE.Mesh | null = null;
-    root.traverse((o) => { if (!mesh && (o as THREE.Mesh).isMesh) mesh = o as THREE.Mesh; });
-    if (!mesh) return;
-    const src = mesh as THREE.Mesh;
-    src.updateWorldMatrix(true, false);
-    const mat = src.material as THREE.MeshStandardMaterial;
-    mat.vertexColors = false; mat.roughness = 0.75; mat.metalness = 0;
-    for (const [k, h] of [[0, 1.95], [1, 2.75]] as const) {
-      const g = src.geometry.clone().applyMatrix4(src.matrixWorld).scale(h, h, h);
-      const m = this.enemyMesh[k];
-      m.geometry.dispose(); (m.material as THREE.Material).dispose();
-      m.geometry = g; m.material = mat;
     }
   }
 
@@ -347,33 +338,70 @@ export class View {
 
     // --- enemigos ---
     const counts = [0, 0];
-    let bars = 0;
+    let bars = 0, n = 0;
+    const C = this.crowd, seen = new Set<number>();
     for (const e of sim.enemies) {
-      const k = e.kind, i = counts[k];
-      if (i >= 48) continue;
+      const k = e.kind;
+      if (!C && counts[k] >= 48) continue;
       const die = e.dead ? Math.min(1, e.deathT / 0.6) : 0;
-      const hop = e.dead ? 0 : Math.abs(Math.sin(e.walk * 2.6)) * 0.12;
-      const lunge = !e.dead && e.atkT < 0.25 ? Math.sin((e.atkT / 0.25) * Math.PI) * 0.35 : 0;
-      this.e.set(0.08 + lunge + die * 1.4, e.yaw, Math.sin(e.walk * 2.6) * 0.07, 'YXZ');
-      this.q.setFromEuler(this.e);
-      const sc = 1 - die * 0.35;
-      this.m4.compose(this.v.set(e.x, hop - die * 0.3, e.z), this.q, this.v2.set(sc, sc, sc));
-      this.enemyMesh[k].setMatrixAt(i, this.m4);
       const f = e.flash > 0 ? 1 : 0;
-      this.enemyMesh[k].setColorAt(i, this.col.setRGB(1 + f * 2.5 - die * 0.7, 1 + f * 1.2 - die * 0.8, 1 + f * 0.4 - die * 0.8));
+      if (C) {
+        if (n >= 96) continue;
+        // golpe recibido: se mezcla la animación de impacto encima de la que toque
+        let h = this.hitT.get(e.id);
+        if (!h) { h = { flash: 0, t: 9 }; this.hitT.set(e.id, h); }
+        if (e.flash > h.flash + 1e-4) h.t = 0; else h.t += dt;
+        h.flash = e.flash; seen.add(e.id);
+        const sc = k ? 1.4 : 1;
+        let pose: Pose;
+        if (e.dead) {
+          pose = { clip: 'death', t: e.deathT };
+        } else if (e.atk) {
+          // atkT baja hasta 0 en el momento del golpe y vuelve a 1: la animación se cuadra para que el garfio llegue entonces
+          const t = e.atkT <= ATTACK_HIT ? ATTACK_HIT - e.atkT : ATTACK_HIT + (1 - e.atkT);
+          pose = { clip: 'attack', t };
+        } else if (e.moving) {
+          pose = k ? { clip: 'walk', t: (e.walk / (WALK_STRIDE * sc)) * C.clips.get('walk')!.dur } : { clip: 'jog', t: (e.walk / (JOG_STRIDE * sc)) * C.clips.get('jog')!.dur };
+        } else pose = { clip: 'idle', t: this.time + e.id * 0.37 };
+        const hd = C.clips.get('hit')!.dur;
+        if (!e.dead && h.t < hd) { pose.clip2 = 'hit'; pose.t2 = h.t; pose.w2 = Math.sin(Math.PI * Math.min(1, h.t / hd)) * 0.85; }
+        C.set(n, pose);
+        // al final de la muerte el cuerpo se hunde en el suelo
+        const sink = e.dead ? Math.max(0, e.deathT - (DEATH_TIME - 0.6)) / 0.6 : 0;
+        this.q.setFromAxisAngle(this.Y, e.yaw);
+        this.m4.compose(this.v.set(e.x, -sink * 0.6, e.z), this.q, this.v2.set(sc, sc, sc));
+        C.mesh.setMatrixAt(n, this.m4);
+        const tint = k ? [1.25, 0.82, 0.8] : [1, 1, 1];
+        C.mesh.setColorAt(n, this.col.setRGB(tint[0] + f * 2.5, tint[1] + f * 1.2, tint[2] + f * 0.4));
+        n++;
+      } else {
+        const i = counts[k];
+        const hop = e.dead ? 0 : Math.abs(Math.sin(e.walk * 2.6)) * 0.12;
+        const lunge = !e.dead && e.atkT < 0.25 ? Math.sin((e.atkT / 0.25) * Math.PI) * 0.35 : 0;
+        this.e.set(0.08 + lunge + die * 1.4, e.yaw, Math.sin(e.walk * 2.6) * 0.07, 'YXZ');
+        this.q.setFromEuler(this.e);
+        const sc = 1 - die * 0.35;
+        this.m4.compose(this.v.set(e.x, hop - die * 0.3, e.z), this.q, this.v2.set(sc, sc, sc));
+        this.enemyMesh[k].setMatrixAt(i, this.m4);
+        this.enemyMesh[k].setColorAt(i, this.col.setRGB(1 + f * 2.5 - die * 0.7, 1 + f * 1.2 - die * 0.8, 1 + f * 0.4 - die * 0.8));
+      }
       counts[k]++;
       if (!e.dead) {
         D.add(DECAL.SHADOW, e.x, e.z, e.radius * 3.4, e.radius * 3.4, 0, 1, 0, 0.02);
         if (e.hp < e.maxHp && bars < 48) {
           const w = (k ? 1.5 : 1.0) * Math.max(0.02, e.hp / e.maxHp);
           this.v.set(-(k ? 0.75 : 0.5), 0, 0).applyQuaternion(this.camera.quaternion);
-          this.m4.compose(this.v.add(this.v2.set(e.x, k ? 3.1 : 2.2, e.z)), this.camera.quaternion, this.v2.set(w, 1, 1));
+          this.m4.compose(this.v.add(this.v2.set(e.x, k ? 3.2 : 2.3, e.z)), this.camera.quaternion, this.v2.set(w, 1, 1));
           this.hpBars.setMatrixAt(bars++, this.m4);
         }
       }
     }
-    for (const k of [0, 1]) {
-      const m = this.enemyMesh[k];
+    if (C) {
+      C.commit(n);
+      for (const id of this.hitT.keys()) if (!seen.has(id)) this.hitT.delete(id);
+    }
+    for (const m of this.enemyMesh) {
+      const k = this.enemyMesh.indexOf(m);
       m.count = counts[k]; m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
