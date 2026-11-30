@@ -9,9 +9,12 @@ for (const [name, vp] of [['pc', { width: 1280, height: 720 }], ['movil', { widt
   const p = await b.newPage({ viewport: vp });
   await p.goto('http://localhost:8767/?capture&shot', { waitUntil: 'commit', timeout: 90000 });
   await p.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
-  const views = name === 'pc' ? [['a', 1, 0, 0], ['b', 0.55, 2, -2.2], ['c', 1.5, -8, 0], ['d', 1, 27, 0]] : [['a', 1, 0, 0]];
-  for (const [n, k, x, z] of views) {
-    await p.evaluate(([k, x, z]) => { lab.reset(1, false); lab.zoom(k, x, z); lab.step(1 / 60, 3); }, [k, x, z]);
+  // [nombre, x, z, yaw, pitch, distancia]: recorridos en tercera persona
+  const views = name === 'pc'
+    ? [['a', 0, 0, Math.PI / 2, 0.14, 5.6], ['b', -14, -1.5, 0.9, 0.05, 4.5], ['c', 12, 1, Math.PI - 0.55, 0.08, 5], ['d', 20, -2, -0.5, 0.0, 4.5], ['e', -6, 0, -Math.PI / 2 - 0.4, 0.1, 6], ['f', 5, -2.6, Math.PI + 0.3, -0.05, 3.6]]
+    : [['a', 0, 0, Math.PI / 2, 0.14, 5.6]];
+  for (const [n, x, z, yaw, pitch, dist] of views) {
+    await p.evaluate(([x, z, yaw, pitch, dist]) => { lab.reset(1, false); lab.camera('tp', yaw, pitch, dist); lab.place(x, z); lab.step(1 / 60, 3); }, [x, z, yaw, pitch, dist]);
     await p.screenshot({ path: `shots/calle_${name}_${n}.png`, timeout: 120000 });
   }
   await p.close();

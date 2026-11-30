@@ -179,6 +179,8 @@ const lab = {
   spawn: (kind: 0 | 1, x: number, z: number, hp?: number) => sim.spawnEnemy(kind, x, z, hp).id,
   reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; reset(seed, auto); },
   select: (i: number) => hud.select(i),
+  /** Coloca al jugador (para capturas). */
+  place: (x: number, z: number) => { sim.player.x = x; sim.player.z = z; sim.player.target = null; view.snapCamera(); },
   /** Cambia de vista ('tp' o 'top') y, en tercera persona, fija hacia dónde mira la cámara. */
   camera: (mode: 'tp' | 'top', yaw?: number, pitch?: number, dist?: number) => {
     setView(mode);

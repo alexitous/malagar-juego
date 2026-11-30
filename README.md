@@ -32,11 +32,12 @@ Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona
   texturas repetidas por material y `luz.webp` (mapa de luz horneado con la luna y los farolillos).
 - `src/calle.json`: límites jugables, obstáculos y posiciones de los faroles; lo escribe el script del escenario y lo leen `sim.ts` y `view.ts`.
 - `tools/escenario/bl_calle.py`: genera el escenario en Blender (`blender -b -P bl_calle.py -- 2048 64` = tamaño del mapa de luz y muestras);
-  `lm.py` convierte el horneado a `luz.webp`; `get.py` baja las texturas de Poly Haven.
+  `atlas.py` pinta los atlas de rótulos y faroles (hay que ejecutarlo antes: escribe `atlas.json`); `lm.py` convierte el horneado a `luz.webp`; `get.py` baja las texturas de Poly Haven.
 - `tools/calle.mjs`: capturas rápidas del escenario sin comprobaciones.
 
 ## Créditos
-Texturas de madera, yeso, piedra, tierra y teja: [Poly Haven](https://polyhaven.com) (CC0).
+Texturas de madera, yeso, piedra, losa, tierra, teja y bambú: [Poly Haven](https://polyhaven.com) (CC0).
+Caligrafía de rótulos, cortinas, estandartes y farolillos: fuentes Yuji Boku y Shippori Mincho (licencia OFL), dibujadas a textura con `tools/escenario/atlas.py`.
 
 ## Desarrollo
 ```

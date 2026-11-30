@@ -160,19 +160,21 @@ export class View {
       return t;
     };
     const luz = tex('luz', true); luz.channel = 1;
-    const pbr = (name: string, color: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({
-      map: tex(name + '_diff', true), normalMap: tex(name + '_nor', false), roughnessMap: tex(name + '_arm', false),
+    // color y normales por material; el color por vértice trae el tinte de cada casa y la suciedad de los zócalos
+    const pbr = (name: string, color: number, rough: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({
+      map: tex(name + '_diff', true), normalMap: tex(name + '_nor', false), roughness: rough, vertexColors: true,
       color, metalness: 0, lightMap: luz, lightMapIntensity: LUZ, ...extra,
     });
     const flat = (color: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, lightMap: luz, lightMapIntensity: LUZ, ...extra });
-    const farol = tex('farol', true);
+    const faroles = tex('faroles', true);
     const mats: Record<string, THREE.Material> = {
-      madera: pbr('madera', 0xb8a898), yeso: pbr('yeso', 0xd8d2c4), piedra: pbr('piedra', 0xa8a8a8), tierra: pbr('tierra', 0x9a948c, { normalScale: new THREE.Vector2(0.35, 0.35), roughnessMap: null, roughness: 1 }),
-      teja: pbr('teja', 0x5c6068, { roughness: 0.75 }),
+      madera: pbr('madera', 0xb8a898, 0.85), madera2: pbr('madera2', 0xc8c4c0, 0.7), madera3: pbr('madera3', 0xb0a090, 0.85),
+      yeso: pbr('yeso', 0xd8d2c4, 0.95), yeso2: pbr('yeso2', 0xc8b8a0, 0.95),
+      piedra: pbr('piedra', 0xa8a8a8, 0.9), losa: pbr('losa', 0xb4b0aa, 0.78), tierra: pbr('tierra', 0x9a948c, 1, { normalScale: new THREE.Vector2(0.35, 0.35) }),
+      teja: pbr('teja', 0x5c6068, 0.72), bambu: pbr('bambu', 0xb8a888, 0.7),
       papel: new THREE.MeshStandardMaterial({ color: 0x1a1208, emissive: 0xffffff, emissiveMap: tex('shoji', true), emissiveIntensity: 1.5, roughness: 1 }),
-      farol: new THREE.MeshStandardMaterial({ color: 0x1a1208, emissive: 0xffb060, emissiveMap: farol, emissiveIntensity: 2.6, roughness: 1 }),
-      farolrojo: new THREE.MeshStandardMaterial({ color: 0x1a0604, emissive: 0xff3a1c, emissiveMap: farol, emissiveIntensity: 2.4, roughness: 1 }),
-      tela: flat(0x1c2c5a, { side: THREE.DoubleSide }),
+      rotulos: new THREE.MeshStandardMaterial({ map: tex('rotulos', true), roughness: 0.85, metalness: 0, lightMap: luz, lightMapIntensity: LUZ * 1.3 }),
+      faroles: new THREE.MeshStandardMaterial({ color: 0x140c06, emissive: 0xffffff, emissiveMap: faroles, emissiveIntensity: 2.3, roughness: 1 }),
       agua: new THREE.MeshStandardMaterial({ color: 0x05080d, roughness: 0.12, metalness: 0.7, envMapIntensity: 3 }),
       rojo: flat(0xa8301c, { normalMap: tex('madera_nor', false), roughness: 0.6 }),
       oscuro: flat(0x0c0a08),
@@ -186,9 +188,9 @@ export class View {
     });
     this.scene.add(g.scene);
     // halos de farolas y farolillos (un solo draw call, fijo)
-    const halos = new Glows(96);
+    const halos = new Glows(200);
     halos.begin(0);
-    for (const l of calle.lamps) halos.add(l.x, l.y + 0.1, l.z - 0.25, 2.3, 1, l.rojo ? 0.22 : 0.55, l.rojo ? 0.1 : 0.2, 0.34);
+    for (const l of calle.lamps) halos.add(l.x, l.y + 0.1, l.z - 0.25, l.y > 3 ? 1.5 : 2.3, 1, l.rojo ? 0.22 : 0.55, l.rojo ? 0.1 : 0.2, l.y > 3 ? 0.26 : 0.34);
     halos.end();
     this.scene.add(halos.mesh);
   }
