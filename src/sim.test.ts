@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ARENA_R, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, SPELLS, Sim, makePillars, tri } from './sim';
+import { STREET, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, SPELLS, Sim, makePillars, tri } from './sim';
 
 const DT = 1 / 60;
 function mk(): Sim {
   const s = new Sim(7);
   s.autoSpawn = false;
   s.pillars = [];
+  s.bounds = { x: 44, z: 44 }; // campo abierto: los hechizos se prueban sin paredes
   return s;
 }
 function run(s: Sim, seconds: number, each?: () => void): void {
@@ -145,18 +146,29 @@ describe('reglas', () => {
     s.cds.fill(0);
     expect(s.cast(0, 0, 5)).toBe(false);
   });
-  it('el jugador camina hasta el punto y no sale de la arena', () => {
+  it('el jugador camina hasta el punto y no sale de la calle', () => {
     const s = mk();
     s.player.target = { x: 3, z: 4 };
     run(s, 2);
     expect(Math.hypot(s.player.x - 3, s.player.z - 4)).toBeLessThan(0.3);
-    s.player.moveX = 1;
+    s.bounds = { ...STREET };
+    s.player.moveX = 1; s.player.moveZ = 1;
     run(s, 20);
-    expect(Math.hypot(s.player.x, s.player.z)).toBeLessThanOrEqual(ARENA_R + 0.01);
+    expect(s.player.x).toBeLessThanOrEqual(STREET.x + 0.01);
+    expect(s.player.z).toBeLessThanOrEqual(STREET.z + 0.01);
   });
-  it('los pilares son deterministas y dejan libre el inicio', () => {
-    const a = makePillars(3), b = makePillars(3);
-    expect(a).toEqual(b);
-    for (const p of a) expect(Math.hypot(p.x, p.z)).toBeGreaterThan(7);
+  it('la calle: los obstáculos dejan libre el inicio y caen dentro o al borde de la zona jugable', () => {
+    const a = makePillars();
+    expect(a.length).toBeGreaterThan(5);
+    for (const p of a) {
+      expect(Math.hypot(p.x, p.z)).toBeGreaterThan(3);
+      expect(Math.abs(p.z)).toBeLessThan(STREET.z + 1);
+    }
+  });
+  it('la calle: los enemigos aparecen dentro de la zona jugable', () => {
+    const s = new Sim(5);
+    for (let i = 0; i < 60 * 30; i++) { s.step(DT); s.player.hp = 100; }
+    expect(s.enemies.length).toBeGreaterThan(5);
+    for (const e of s.enemies) { expect(Math.abs(e.x)).toBeLessThanOrEqual(STREET.x + 0.01); expect(Math.abs(e.z)).toBeLessThanOrEqual(STREET.z + 0.01); }
   });
 });

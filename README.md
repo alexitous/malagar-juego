@@ -24,6 +24,15 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.
+- `public/calle/`: escenario (calle de poblado japonés de noche): `calle.glb` (solo geometría, 2 juegos de UV),
+  texturas repetidas por material y `luz.webp` (mapa de luz horneado con la luna y los farolillos).
+- `src/calle.json`: límites jugables, obstáculos y posiciones de los faroles; lo escribe el script del escenario y lo leen `sim.ts` y `view.ts`.
+- `tools/escenario/bl_calle.py`: genera el escenario en Blender (`blender -b -P bl_calle.py -- 2048 64` = tamaño del mapa de luz y muestras);
+  `lm.py` convierte el horneado a `luz.webp`; `get.py` baja las texturas de Poly Haven.
+- `tools/calle.mjs`: capturas rápidas del escenario sin comprobaciones.
+
+## Créditos
+Texturas de madera, yeso, piedra, tierra y teja: [Poly Haven](https://polyhaven.com) (CC0).
 
 ## Desarrollo
 ```

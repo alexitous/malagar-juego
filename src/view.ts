@@ -2,15 +2,18 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, groundTexture, tornadoMaterial } from './fx';
+import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, tornadoMaterial } from './fx';
 import { HydraView } from './hydra';
-import { ARENA_R, METEOR_COUNT, Sim, SimEvent } from './sim';
+import { METEOR_COUNT, Sim, SimEvent } from './sim';
+import calle from './calle.json';
 
 const R = Math.random;
 const rr = (a: number, b: number) => a + R() * (b - a);
 
 interface BoneRest { bone: THREE.Bone; rest: THREE.Quaternion; world: THREE.Quaternion; worldInv: THREE.Quaternion }
 interface Flash { x: number; y: number; z: number; t: number; dur: number; power: number }
+/** Intensidad del mapa de luz: el archivo guarda radiancia/3 y three espera irradiancia (x pi). */
+const LUZ = 3 * Math.PI * 0.7;
 interface Shock { x: number; z: number; r: number; t: number; dur: number }
 interface Boom { x: number; z: number; r: number; t: number; dur: number; seed: number }
 const h01 = (n: number) => { const v = Math.sin(n * 91.345) * 43758.5453; return v - Math.floor(v); };
@@ -88,14 +91,15 @@ export class View {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
-    this.scene.background = new THREE.Color(0x07070a);
-    this.scene.fog = new THREE.Fog(0x07070a, 26, 60);
+    this.scene.background = new THREE.Color(0x04060b);
+    this.scene.fog = new THREE.Fog(0x04060b, 30, 72);
     const pm = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.3;
-    this.scene.add(new THREE.HemisphereLight(0x5a6a96, 0x140e0c, 0.42));
-    const moon = new THREE.DirectionalLight(0x8aa2ff, 0.55);
-    moon.position.set(-6, 12, 4);
+    this.scene.environmentIntensity = 0.22;
+    // La luz de la calle (luna, cielo y farolillos) va horneada en el mapa de luz; estas solo dan volumen a los personajes
+    this.scene.add(new THREE.HemisphereLight(0x5a6a96, 0x140e0c, 0.1));
+    const moon = new THREE.DirectionalLight(0x8aa2ff, 0.18);
+    moon.position.set(-4.5, 10, 5.5);
     this.scene.add(moon, this.torch);
     for (let i = 0; i < 3; i++) {
       const l = new THREE.PointLight(0xff6a1a, 0, 20, 1.7);
@@ -107,25 +111,6 @@ export class View {
   }
 
   private buildWorld(): void {
-    const tex = groundTexture();
-    tex.repeat.set(26, 26);
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(ARENA_R + 30, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 }),
-    );
-    // CircleGeometry trae UV 0..1; con repeat da losas de ~5.7 m partidas en 4x4
-    this.scene.add(ground);
-
-    const ps = this.sim.pillars;
-    const pg = new THREE.CylinderGeometry(1, 1.12, 1, 10).translate(0, 0.5, 0);
-    const pillars = new THREE.InstancedMesh(pg, new THREE.MeshStandardMaterial({ color: 0x55504c, roughness: 0.9 }), ps.length);
-    ps.forEach((p, i) => {
-      this.m4.compose(this.v.set(p.x, 0, p.z), this.q.identity(), this.v2.set(p.r, p.h, p.r));
-      pillars.setMatrixAt(i, this.m4);
-      pillars.setColorAt(i, this.col.setScalar(0.75 + ((i * 37) % 10) / 40));
-    });
-    this.scene.add(pillars);
-
     for (const k of [0, 1]) {
       const m = new THREE.InstancedMesh(enemyGeometry(k), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), 48);
       m.frustumCulled = false; m.count = 0;
@@ -155,9 +140,53 @@ export class View {
     }
   }
 
+  /** Calle japonesa: geometría de calle.glb, texturas repetidas por material y un mapa de luz horneado (uv1). */
+  private async loadStreet(base: string, loader: GLTFLoader): Promise<void> {
+    const tl = new THREE.TextureLoader();
+    const aniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    const tex = (name: string, srgb: boolean) => {
+      const t = tl.load(`${base}calle/${name}.webp`);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.flipY = false; t.anisotropy = aniso;
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      return t;
+    };
+    const luz = tex('luz', true); luz.channel = 1;
+    const pbr = (name: string, color: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({
+      map: tex(name + '_diff', true), normalMap: tex(name + '_nor', false), roughnessMap: tex(name + '_arm', false),
+      color, metalness: 0, lightMap: luz, lightMapIntensity: LUZ, ...extra,
+    });
+    const flat = (color: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, lightMap: luz, lightMapIntensity: LUZ, ...extra });
+    const farol = tex('farol', true);
+    const mats: Record<string, THREE.Material> = {
+      madera: pbr('madera', 0xb8a898), yeso: pbr('yeso', 0xd8d2c4), piedra: pbr('piedra', 0xa8a8a8), tierra: pbr('tierra', 0x9a948c, { normalScale: new THREE.Vector2(0.5, 0.5) }),
+      teja: pbr('teja', 0x5c6068, { roughness: 0.75 }),
+      papel: new THREE.MeshStandardMaterial({ color: 0x1a1208, emissive: 0xffffff, emissiveMap: tex('shoji', true), emissiveIntensity: 1.5, roughness: 1 }),
+      farol: new THREE.MeshStandardMaterial({ color: 0x1a1208, emissive: 0xffb060, emissiveMap: farol, emissiveIntensity: 2.6, roughness: 1 }),
+      farolrojo: new THREE.MeshStandardMaterial({ color: 0x1a0604, emissive: 0xff3a1c, emissiveMap: farol, emissiveIntensity: 2.4, roughness: 1 }),
+      tela: flat(0x1c2c5a, { side: THREE.DoubleSide }),
+      agua: new THREE.MeshStandardMaterial({ color: 0x05080d, roughness: 0.12, metalness: 0.7, envMapIntensity: 3 }),
+      rojo: flat(0xa8301c, { normalMap: tex('madera_nor', false), roughness: 0.6 }),
+      oscuro: flat(0x0c0a08),
+    };
+    const g = await loader.loadAsync(base + 'calle/calle.glb');
+    g.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.material = mats[(m.material as THREE.Material).name] ?? mats.oscuro;
+      m.frustumCulled = false; m.matrixAutoUpdate = false; m.updateMatrix();
+    });
+    this.scene.add(g.scene);
+    // halos de farolas y farolillos (un solo draw call, fijo)
+    const halos = new Glows(96);
+    halos.begin(0);
+    for (const l of calle.lamps) halos.add(l.x, l.y + 0.1, l.z - 0.25, 2.3, 1, l.rojo ? 0.22 : 0.55, l.rojo ? 0.1 : 0.2, 0.34);
+    halos.end();
+    this.scene.add(halos.mesh);
+  }
+
   async load(base: string): Promise<void> {
     const loader = new GLTFLoader();
-    const [body, sword] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb')]);
+    const [body, sword] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), this.loadStreet(base, loader)]);
     this.model.add(body.scene);
     body.scene.updateMatrixWorld(true);
     body.scene.traverse((o) => {

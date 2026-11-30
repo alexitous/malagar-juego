@@ -10,7 +10,10 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-export const ARENA_R = 44;
+import calle from './calle.json';
+
+/** Zona jugable de la calle: |x| <= STREET.x y |z| <= STREET.z (la calle corre a lo largo de x). */
+export const STREET: { x: number; z: number } = calle.bounds;
 
 export interface SpellDef { id: string; name: string; mana: number; cd: number; range: number }
 export const SPELLS: SpellDef[] = [
@@ -28,21 +31,9 @@ export const METEOR_RADIUS = 6.5;
 
 export interface Pillar { x: number; z: number; r: number; h: number }
 
-export function makePillars(seed: number): Pillar[] {
-  const rnd = mulberry32(seed);
-  const out: Pillar[] = [];
-  let guard = 0;
-  while (out.length < 26 && guard++ < 2000) {
-    const a = rnd() * Math.PI * 2;
-    const d = 9 + rnd() * 30;
-    const p = { x: Math.cos(a) * d, z: Math.sin(a) * d, r: 0.9 + rnd() * 0.5, h: 3 + rnd() * 3 };
-    if (out.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 6)) out.push(p);
-  }
-  for (let i = 0; i < 40; i++) {
-    const a = (i / 40) * Math.PI * 2;
-    out.push({ x: Math.cos(a) * (ARENA_R + 2.5), z: Math.sin(a) * (ARENA_R + 2.5), r: 1.6, h: 5 + rnd() * 3 });
-  }
-  return out;
+/** Obstáculos fijos de la calle (farolas, linternas de piedra, barriles, torii); los genera el script del escenario. */
+export function makePillars(): Pillar[] {
+  return calle.obstacles.map((o) => ({ x: o.x, z: o.z, r: o.r, h: 1 }));
 }
 
 export interface Enemy {
@@ -112,6 +103,7 @@ export class Sim {
   autoSpawn = true;
   spawnT = 1.5;
   pillars: Pillar[];
+  bounds = { x: STREET.x, z: STREET.z };
   player = {
     x: 0, z: 0, yaw: 0, hp: 100, maxHp: 100, mana: 100, maxMana: 100,
     moveX: 0, moveZ: 0, target: null as { x: number; z: number } | null,
@@ -129,7 +121,7 @@ export class Sim {
 
   constructor(public seed = 1) {
     this.rnd = mulberry32(seed);
-    this.pillars = makePillars(seed);
+    this.pillars = makePillars();
   }
 
   drainEvents(): SimEvent[] {
@@ -238,8 +230,9 @@ export class Sim {
         o.z = c.z + (dz / d) * min;
       }
     }
-    const d = Math.hypot(o.x, o.z);
-    if (d > ARENA_R) { o.x *= ARENA_R / d; o.z *= ARENA_R / d; }
+    const b = this.bounds;
+    o.x = Math.max(-b.x, Math.min(b.x, o.x));
+    o.z = Math.max(-b.z, Math.min(b.z, o.z));
   }
 
   step(dt: number): void {
@@ -284,12 +277,13 @@ export class Sim {
       const want = Math.min(40, 6 + Math.floor(this.time / 10));
       if (this.spawnT <= 0 && alive < want) {
         this.spawnT = 0.7;
-        const a = this.rnd() * Math.PI * 2;
+        // llegan por la calle, desde uno de los dos extremos, fuera de la vista
+        const bd = this.bounds;
         const d = 19 + this.rnd() * 6;
-        let x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
-        if (Math.hypot(x, z) > ARENA_R - 2) { x = p.x - Math.cos(a) * d; z = p.z - Math.sin(a) * d; }
-        const m = Math.hypot(x, z);
-        if (m > ARENA_R - 2) { x *= (ARENA_R - 2) / m; z *= (ARENA_R - 2) / m; }
+        let x = p.x + (this.rnd() < 0.5 ? -d : d);
+        if (Math.abs(x) > bd.x - 1) x = p.x - (x - p.x);
+        x = Math.max(-bd.x + 1, Math.min(bd.x - 1, x));
+        const z = (this.rnd() * 2 - 1) * (bd.z - 0.8);
         this.spawnEnemy(this.rnd() < 0.2 ? 1 : 0, x, z);
       }
     }
@@ -351,7 +345,7 @@ export class Sim {
         w.nextTrail += 1.2;
       }
     }
-    this.walls = this.walls.filter((w) => w.dist < w.maxDist && Math.hypot(w.x, w.z) < ARENA_R + 4);
+    this.walls = this.walls.filter((w) => w.dist < w.maxDist && Math.abs(w.x) < this.bounds.x + 6 && Math.abs(w.z) < this.bounds.z + 8);
 
     // --- tornados: avanzan en zigzag ---
     for (const t of this.tornados) {

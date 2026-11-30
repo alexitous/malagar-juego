@@ -9,7 +9,7 @@ const ROOT = path.resolve(process.argv[2] && !process.argv[2].startsWith('http')
 const REMOTE = process.argv.find((a) => a.startsWith('http'));
 const OUT = path.resolve('shots');
 fs.mkdirSync(OUT, { recursive: true });
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
+const mime = { '.webp': 'image/webp', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
 const srv = http.createServer((q, r) => {
   let f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0]));
   if (f.endsWith(path.sep) || f === ROOT) f = path.join(ROOT, 'index.html');
@@ -45,6 +45,11 @@ const page = await open({ width: 1280, height: 720 }, false);
 let s = await ev(page, () => { lab.reset(1, false); lab.step(1 / 60, 30); return lab.state(); });
 check('arranca y dibuja', s.calls > 5 && s.triangles > 10000, `calls=${s.calls} tris=${s.triangles}`);
 await shot(page, '0_inicio');
+for (const [n, k, x, z] of [['c1_calle_cerca', 0.55, 2, -2.5], ['c2_calle_lejos', 1.5, 0, 0], ['c3_calle_torii', 1, 26, 0], ['c4_calle_oeste', 0.8, -12, -1]]) {
+  await ev(page, ([k, x, z]) => { lab.zoom(k, x, z); lab.step(1 / 60, 1); }, [k, x, z]);
+  await shot(page, n);
+}
+await ev(page, () => lab.zoom(1));
 
 // 1. bola de fuego
 s = await ev(page, () => {
@@ -75,8 +80,8 @@ await ev(page, () => lab.zoom(1));
 
 // 3. tornado
 s = await ev(page, () => {
-  lab.reset(1, false); lab.spawn(0, 2, -10, 500);
-  const ok = lab.cast(2, 0, -6); const lats = [];
+  lab.reset(1, false); lab.spawn(0, 12, 1, 500);
+  const ok = lab.cast(2, 8, 0); const lats = [];
   for (let i = 0; i < 8; i++) { lab.step(1 / 60, 30, false); const t = lab.state().tornados[0]; if (t) lats.push(t.lat); }
   return { ok, lats };
 });
@@ -89,7 +94,7 @@ await ev(page, () => lab.zoom(1));
 
 // 4. hidra
 s = await ev(page, () => {
-  lab.reset(1, false); lab.spawn(1, 9, -3, 1e6); lab.spawn(0, -2, -7, 1e6);
+  lab.reset(1, false); lab.spawn(1, 9, -3, 1e6); lab.spawn(0, -2, -4.5, 1e6);
   const ok = lab.cast(3, 4, -3); lab.step(1 / 60, 150);
   return { ok, st: lab.state() };
 });
@@ -135,7 +140,7 @@ await page.close();
 
 // 8. móvil vertical con toque
 const m = await open({ width: 390, height: 844 }, true);
-s = await ev(m, () => { lab.reset(1, false); lab.spawn(0, 2, -8, 500); lab.step(1 / 60, 2); return lab.screen(2, -8); });
+s = await ev(m, () => { lab.reset(1, false); lab.spawn(0, 2, -4, 500); lab.step(1 / 60, 2); return lab.screen(2, -4); });
 await m.tap('.spell[data-spell="4"]');
 await m.touchscreen.tap(s.x, s.y);
 s = await ev(m, () => { lab.step(1 / 60, 100); return lab.state(); });
