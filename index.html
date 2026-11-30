@@ -18,6 +18,7 @@
   #hp>i{background:linear-gradient(#e0402a,#8a1408)} #mana>i{background:linear-gradient(#4a8cff,#1a3aa8)}
   #stats{position:absolute;right:calc(12px + env(safe-area-inset-right));top:calc(10px + env(safe-area-inset-top));text-align:right;font-size:13px;text-shadow:0 1px 2px #000;line-height:1.5}
   #stats b{font-size:18px;color:#ffb060}
+  #view{pointer-events:auto;margin-top:4px;font-size:12px;padding:5px 10px;border-radius:6px;border:1px solid #6a5a48;background:rgba(20,14,10,.75);color:#ffd9a8}
   #spells{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:8px;pointer-events:auto}
   .spell{position:relative;width:58px;height:58px;border-radius:10px;border:2px solid #4a3a30;background:#17110e;overflow:hidden;touch-action:none;cursor:pointer;box-sizing:border-box}
   .spell.sel{border-color:#ffb050;box-shadow:0 0 12px #ff7a20}
@@ -43,7 +44,7 @@
 <div id="vignette"></div><div id="hurt"></div>
 <div id="hud">
   <div id="bars"><div class="bar" id="hp"><i></i></div><div class="bar" id="mana"><i></i></div></div>
-  <div id="stats"><b id="kills">0</b> bajas<br><span id="fps"></span><br><span id="build" style="opacity:.5;font-size:10px"></span></div>
+  <div id="stats"><b id="kills">0</b> bajas<br><span id="fps"></span><br><span id="build" style="opacity:.5;font-size:10px"></span><br><button id="view">Vista</button></div>
   <div id="help"></div>
   <div id="name"></div>
   <div id="spells"></div>

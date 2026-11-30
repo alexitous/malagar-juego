@@ -34,24 +34,57 @@ function castAt(i: number, cx: number, cy: number): void {
   const g = view.groundPoint(cx, cy);
   if (g) sim.cast(i, g.x, g.z);
 }
+/** Lanza sin apuntar: al enemigo vivo más cercano (mejor si está delante de la cámara) o, si no hay, unos metros por delante. */
+function castAuto(i: number): void {
+  const p = sim.player, fx = Math.sin(view.camYaw), fz = Math.cos(view.camYaw);
+  let best: { x: number; z: number } | null = null, bs = 1e9;
+  for (const e of sim.enemies) {
+    if (e.dead) continue;
+    const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz);
+    if (d > 24) continue;
+    const score = d + (dx * fx + dz * fz < 0 ? 30 : 0);
+    if (score < bs) { bs = score; best = e; }
+  }
+  if (best) sim.cast(i, best.x, best.z); else sim.cast(i, p.x + fx * 9, p.z + fz * 9);
+}
+hud.onPress = (i) => { if (view.mode === 'tp') castAuto(i); };
+function setView(mode: 'tp' | 'top'): void { view.mode = mode; hud.help(touch, mode === 'tp'); raw.x = raw.z = 0; }
+hud.onView = () => setView(view.mode === 'tp' ? 'top' : 'tp');
 
+const raw = { x: 0, z: 0 };                       // entrada de movimiento tal cual (pantalla): x derecha, z abajo
+let drag: { id: number; x: number; y: number; t: number; moved: boolean; mouse: boolean } | null = null;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); view.tpDist = Math.max(3, Math.min(12, view.tpDist + Math.sign(e.deltaY) * 0.7)); }, { passive: false });
 canvas.addEventListener('pointerdown', (e) => {
+  const tp = view.mode === 'tp';
   if (e.pointerType === 'mouse') {
     mouse = { x: e.clientX, y: e.clientY };
     if (e.button === 0) { movePointer = e.pointerId; canvas.setPointerCapture(e.pointerId); sim.player.target = view.groundPoint(e.clientX, e.clientY); }
-    else if (e.button === 2) castAt(hud.selected, e.clientX, e.clientY);
+    else if (e.button === 2) {
+      if (tp) { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false, mouse: true }; canvas.setPointerCapture(e.pointerId); }
+      else castAt(hud.selected, e.clientX, e.clientY);
+    }
     return;
   }
-  // táctil: abajo a la izquierda nace el joystick; cualquier otro toque lanza el hechizo elegido
+  // táctil: abajo a la izquierda nace el joystick
   if (!stick && e.clientX < innerWidth * 0.45 && e.clientY > innerHeight * 0.5) {
     stick = { id: e.pointerId, ox: e.clientX, oy: e.clientY };
     canvas.setPointerCapture(e.pointerId);
     stickEl.style.display = 'block'; stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px';
     knob.style.transform = '';
+  } else if (tp) {
+    // tercera persona: arrastrar gira la cámara; un toque corto lanza el hechizo elegido a ese punto
+    if (!drag) { drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false, mouse: false }; canvas.setPointerCapture(e.pointerId); }
   } else castAt(hud.selected, e.clientX, e.clientY);
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (drag && drag.id === e.pointerId) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 8) drag.moved = true;
+    if (drag.moved) { view.orbit(-dx * 0.0055, dy * 0.004); drag.x = e.clientX; drag.y = e.clientY; }
+    if (drag.mouse) mouse = { x: e.clientX, y: e.clientY };
+    return;
+  }
   if (e.pointerType === 'mouse') {
     mouse = { x: e.clientX, y: e.clientY };
     if (movePointer === e.pointerId) sim.player.target = view.groundPoint(e.clientX, e.clientY);
@@ -60,14 +93,18 @@ canvas.addEventListener('pointermove', (e) => {
     const m = Math.hypot(dx, dy), max = 48;
     if (m > max) { dx *= max / m; dy *= max / m; }
     knob.style.transform = `translate(${dx}px,${dy}px)`;
-    sim.player.moveX = dx / max; sim.player.moveZ = dy / max;
+    raw.x = dx / max; raw.z = dy / max;
   }
 });
 function release(e: PointerEvent): void {
   if (movePointer === e.pointerId) movePointer = -1;
+  if (drag && drag.id === e.pointerId) {
+    if (!drag.moved && e.type === 'pointerup' && performance.now() - drag.t < 400) castAt(hud.selected, e.clientX, e.clientY);
+    drag = null;
+  }
   if (stick && stick.id === e.pointerId) {
     stick = null; stickEl.style.display = 'none';
-    sim.player.moveX = 0; sim.player.moveZ = 0;
+    raw.x = raw.z = 0;
   }
 }
 canvas.addEventListener('pointerup', release);
@@ -78,15 +115,22 @@ addEventListener('keydown', (e) => {
   if (k >= '1' && k <= '5') { const i = Number(k) - 1; hud.select(i); castAt(i, mouse.x, mouse.y); }
   else if (k === ' ') { e.preventDefault(); castAt(hud.selected, mouse.x, mouse.y); }
   else if (k === 'r' && sim.player.dead) reset(sim.seed + 1);
+  else if (k === 'v') setView(view.mode === 'tp' ? 'top' : 'tp');
   else keys.add(k);
 });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
-function keyboardMove(): void {
-  if (stick) return;
-  const x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
-  const z = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
-  sim.player.moveX = x; sim.player.moveZ = z;
+/** Pasa la entrada (teclado o joystick) a movimiento en el mundo; en tercera persona es relativa a la cámara. */
+function applyInput(): void {
+  let x = raw.x, z = raw.z;
+  if (!stick) {
+    x = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+    z = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+  }
+  if (view.mode === 'tp') {
+    const sy = Math.sin(view.camYaw), cy = Math.cos(view.camYaw);
+    sim.player.moveX = sy * -z - cy * x; sim.player.moveZ = cy * -z + sy * x;
+  } else { sim.player.moveX = x; sim.player.moveZ = z; }
 }
 
 // ---------- bucle ----------
@@ -104,7 +148,7 @@ let last = performance.now(), acc = 0, fps = 0, fpsAcc = 0, fpsN = 0, lowT = 0;
 function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  keyboardMove();
+  applyInput();
   acc += dt;
   let n = 0;
   while (acc >= STEP && n < 3) { tick(STEP); acc -= STEP; n++; }
@@ -126,6 +170,7 @@ const lab = {
   ready: false,
   /** Avanza la simulación n pasos de dt segundos; con render=false no dibuja. */
   step(dt = STEP, n = 1, render = true): void {
+    applyInput();
     for (let i = 0; i < n; i++) tick(dt);
     if (render) { view.render(); hud.update(dt * n, 0); }
   },
@@ -134,6 +179,13 @@ const lab = {
   spawn: (kind: 0 | 1, x: number, z: number, hp?: number) => sim.spawnEnemy(kind, x, z, hp).id,
   reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; reset(seed, auto); },
   select: (i: number) => hud.select(i),
+  /** Cambia de vista ('tp' o 'top') y, en tercera persona, fija hacia dónde mira la cámara. */
+  camera: (mode: 'tp' | 'top', yaw?: number, pitch?: number, dist?: number) => {
+    setView(mode);
+    if (yaw !== undefined) view.camYaw = yaw;
+    if (pitch !== undefined) view.camPitch = pitch;
+    if (dist !== undefined) view.tpDist = dist;
+  },
   hydraCds: () => sim.hydras[0]?.cds ?? null,
   /** Acerca (<1) o aleja la cámara y la centra en un punto; solo para capturas. */
   zoom: (k: number, x?: number, z?: number) => { view.zoom = k; view.focus = x === undefined ? null : { x, z: z ?? 0 }; },

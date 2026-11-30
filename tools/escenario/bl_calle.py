@@ -12,13 +12,19 @@ TILE = dict(madera=1.6, yeso=2.6, piedra=2.2, tierra=4.0, teja=2.0, papel=0.9, f
 V, F, UVS, FM, LMC = [], [], [], [], []   # LMC: (carta, coords 2D en metros) por cara para el mapa de luz
 NCH = [0]
 lamps, obstacles, blights = [], [], []
+MZ = [None]     # si no es None, todo lo que se emite se refleja en z (casas del lado sur: z' = MZ - z)
 
 def face(mat, pts, hint, uv=None, swap=False, lm=None):
-    """Añade un polígono; se orienta según hint y se descarta si mira hacia abajo o hacia el norte (la cámara nunca lo ve)."""
+    """Añade un polígono orientado según hint. Se descartan las caras que la cámara nunca ve desde la calle:
+    las que tocan el suelo mirando abajo y las traseras de las casas (norte en el lado norte, sur en el lado sur)."""
     pts = [Vector(p) for p in pts]; h = Vector(hint)
+    if MZ[0] is not None:
+        pts = [Vector((p.x, p.y, MZ[0] - p.z)) for p in pts]; h = Vector((h.x, h.y, -h.z))
     n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
     if n.dot(h) < 0: pts.reverse(); uv = uv[::-1] if uv else None; lm = (lm[0], lm[1][::-1]) if lm else None
-    if h.y < -0.9 or (h.z < -0.9): return
+    cz = sum(p.z for p in pts) / len(pts)
+    if h.y < -0.9 and max(p.y for p in pts) < 0.06: return
+    if (h.z < -0.9 and cz < -5.5) or (h.z > 0.9 and cz > 6.9): return
     if uv is None:
         s = TILE[mat]; a = max(range(3), key=lambda i: abs(h[i]))
         uv = [((p.z, p.y) if a == 0 else (p.x, p.z) if a == 1 else (p.x, p.y)) for p in pts]
@@ -41,7 +47,6 @@ def cyl(mat, x, z, y0, y1, r0, r1=None, n=10, cap=True, fit=False):
     for i in range(n):
         a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
         am = (a0 + a1) / 2
-        if math.sin(am) < -0.75: continue            # caras que miran al norte
         p = [(x + math.cos(a0) * r0, y0, z + math.sin(a0) * r0), (x + math.cos(a1) * r0, y0, z + math.sin(a1) * r0), (x + math.cos(a1) * r1, y1, z + math.sin(a1) * r1), (x + math.cos(a0) * r1, y1, z + math.sin(a0) * r1)]
         s = TILE[mat]; c = 2 * math.pi * r0
         uv = [(i / n, 0), ((i + 1) / n, 0), ((i + 1) / n, 1), (i / n, 1)] if fit else [(c * i / n / s, y0 / s), (c * (i + 1) / n / s, y0 / s), (c * (i + 1) / n / s, y1 / s), (c * i / n / s, y1 / s)]
@@ -71,6 +76,7 @@ def slope(xa, xb, zt, yt, zb, yb, sag=0.07, rows=3, mat='teja'):
             face(mat, p, hint, uv=uv, lm=(ch, [(xs[i][0], t0 * L), (xs[i + 1][0], t0 * L), (xs[i + 1][0], t1 * L), (xs[i][0], t1 * L)]))
 
 def lamp(x, y, z, kind='farol', power=22.0, col=(1.0, 0.55, 0.22)):
+    if MZ[0] is not None: z = MZ[0] - z
     lamps.append(dict(x=round(x, 2), y=round(y, 2), z=round(z, 2), rojo=kind == 'farolrojo'))
     blights.append((x, y, z, power, col))
 
@@ -148,10 +154,11 @@ def house(x0, w, d, zf, storeys, bays):
             for k in range(n4): face('tela', [(bx0 + k * nw + 0.02, yb - 0.5, zf + 0.03), (bx0 + (k + 1) * nw - 0.02, yb - 0.5, zf + 0.03), (bx0 + (k + 1) * nw - 0.02, yb, zf + 0.03), (bx0 + k * nw + 0.02, yb, zf + 0.03)], (0, 0, 1),
                                      uv=[(k / n4, 0.4), ((k + 1) / n4, 0.4), ((k + 1) / n4, 1), (k / n4, 1)])
             chochin(bx1 + 0.08, 2.05, zf + 0.85, red=True)
-            blights.append((cx, 1.9, zf - 0.6, 90.0, (1.0, 0.6, 0.3)))
+            blights.append((cx, 1.9, (zf - 0.6) if MZ[0] is None else MZ[0] - (zf - 0.6), 90.0, (1.0, 0.6, 0.3)))
     # alero de la planta baja (hisashi)
     slope(x0 - 0.2, x1 + 0.2, zf - 0.1, y1 + 0.5, zf + 1.2, y1 + 0.05, sag=0.03, rows=2)
     box('madera', x0 - 0.2, x1 + 0.2, y1 - 0.06, y1 + 0.05, zf + 1.14, zf + 1.2, swap=True)
+    face('madera', [(x0 - 0.2, y1 + 0.46, zf - 0.1), (x1 + 0.2, y1 + 0.46, zf - 0.1), (x1 + 0.2, y1 + 0.01, zf + 1.2), (x0 - 0.2, y1 + 0.01, zf + 1.2)], (0, -1, 0.2))
     for i in range(nb + 1): box('madera', x0 + i * bw - 0.05, x0 + i * bw + 0.05, y1 - 0.12, y1 - 0.02, zf, zf + 1.15)
     for sx in (x0 - 0.2, x1 + 0.17): box('madera', sx, sx + 0.03, y1 - 0.02, y1 + 0.52, zf - 0.1, zf + 1.2)
     if storeys == 2:                                                       # ventanas mushiko de la planta alta
@@ -167,6 +174,7 @@ def house(x0, w, d, zf, storeys, bays):
     slope(x0 - 0.35, x1 + 0.35, zr, yr, zf + ov, yt - ov * tan + 0.05)
     slope(x0 - 0.35, x1 + 0.35, zr, yr, zb - ov, yt - ov * tan + 0.05)
     box('madera', x0 - 0.35, x1 + 0.35, yt - ov * tan - 0.1, yt - ov * tan + 0.04, zf + ov - 0.06, zf + ov, swap=True)
+    face('madera', [(x0 - 0.35, yt + 0.0, zf - 0.12), (x1 + 0.35, yt + 0.0, zf - 0.12), (x1 + 0.35, yt - ov * tan + 0.0, zf + ov), (x0 - 0.35, yt - ov * tan + 0.0, zf + ov)], (0, -1, 0.2))
     for xx, hx in ((x0, -1), (x1, 1)):
         face('yeso', [(xx, yt, zb), (xx, yt, zf - 0.12), (xx, yr - 0.05, zr)], (hx, 0, 0))
         for za, zc in ((zr, zf + ov), (zr, zb - ov)):                       # tabla de borde del hastial
@@ -180,7 +188,7 @@ def house(x0, w, d, zf, storeys, bays):
         box('madera', cx - 0.7, cx + 0.7, yr + 0.2, yr + 0.6, zr - 0.4, zr + 0.4)
         slope(cx - 0.9, cx + 0.9, zr, yr + 0.95, zr + 0.7, yr + 0.6, sag=0.0, rows=2); slope(cx - 0.9, cx + 0.9, zr, yr + 0.95, zr - 0.7, yr + 0.6, sag=0.0, rows=2)
 
-def back_house(x0, w, d, zs, tall):
+def back_house_unused(x0, w, d, zs, tall):
     """Casas del lado sur: se ven de espaldas, sobre todo el tejado."""
     x1, zb = x0 + w, zs + d; yt = 3.4 + (1.6 if tall else 0)
     box('piedra', x0 - 0.1, x1 + 0.1, 0, 0.35, zs, zb + 0.1)
@@ -232,11 +240,20 @@ while x < XL - 5:
     bays = PAT1[i % len(PAT1)]; w = len(bays) * rnd.choice([1.9, 2.0, 2.15]); d = rnd.choice([8.0, 9.0, 9.6])
     house(x, w, d, ZN + rnd.choice([0, 0, -0.25]), 2 if i % 3 != 1 else 1, bays)
     edges.append(x + w + 0.15); x += w + 0.3; i += 1
-# casas del lado sur
-x = -XL + 2; i = 0
+# casas del lado sur: las mismas casas, reflejadas para que la fachada mire a la calle
+PAT2 = [['yeso', 'celosia', 'puerta', 'celosia'], ['celosia', 'puerta', 'yeso'], ['tienda', 'puerta', 'celosia', 'yeso', 'celosia'], ['puerta', 'celosia', 'celosia', 'yeso'], ['celosia', 'yeso', 'puerta', 'tienda', 'tienda']]
+x = -XL + 1.2; i = 0; MZ[0] = 0.0
 while x < XL - 5:
-    w = rnd.choice([7.5, 8.5, 9.5, 11.0]); back_house(x, w, rnd.choice([7.5, 8.5]), ZS + rnd.choice([0, 0.4]), i % 2 == 1)
-    x += w + rnd.choice([0.3, 0.3, 1.6]); i += 1
+    bays = PAT2[i % len(PAT2)]; w = len(bays) * rnd.choice([1.9, 2.0, 2.15]); d = rnd.choice([7.5, 8.5])
+    house(x, w, d, -(ZS + rnd.choice([0, 0.3])), 2 if i % 3 != 2 else 1, bays)
+    x += w + 0.3; i += 1
+MZ[0] = None
+# cierres en los dos extremos: muro con tejadillo y portón
+for xe, hx in ((-XL - 0.5, 1), (XL + 0.5, -1)):
+    box('yeso', xe - 0.4, xe + 0.4, 0.5, 4.6, -9, 10); box('piedra', xe - 0.5, xe + 0.5, 0, 0.5, -9, 10)
+    box('madera', xe - 0.48, xe + 0.48, 0.5, 4.2, -2.4, 2.4); box('oscuro', xe - 0.52, xe + 0.52, 0.5, 3.9, -2.0, 2.0)
+    for zz in (-2.4, 2.4): box('madera', xe - 0.55, xe + 0.55, 0, 4.9, zz - 0.2, zz + 0.2)
+    box('teja', xe - 0.9, xe + 0.9, 4.6, 4.85, -9.2, 10.2); box('teja', xe - 0.45, xe + 0.45, 4.85, 5.1, -9.2, 10.2)
 # farolas, linternas, barriles, torii
 for k, e in enumerate(edges):
     if abs(e) < XP + 8 and k % 2 == 0: andon(round(e, 2), -4.05)

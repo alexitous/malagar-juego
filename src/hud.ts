@@ -50,6 +50,9 @@ export class Hud {
   private mana = $('mana').firstElementChild as HTMLElement;
   private helpT = 9;
   onRetry: () => void = () => {};
+  /** Se pulsa un botón de hechizo (además de quedar seleccionado). */
+  onPress: (i: number) => void = () => {};
+  onView: () => void = () => {};
 
   constructor(private sim: () => Sim, touch: boolean) {
     const bar = $('spells');
@@ -60,15 +63,26 @@ export class Hud {
       const cd = document.createElement('div'); cd.className = 'cd';
       const k = document.createElement('span'); k.className = 'key'; k.textContent = String(i + 1);
       b.append(c, cd, k);
-      b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); this.select(i); });
+      b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); this.select(i); this.onPress(i); });
       bar.append(b); this.btns.push(b); this.cds.push(cd);
     });
-    $('help').innerHTML = touch
-      ? 'Joystick en la parte inferior izquierda para moverte.<br>Elige un hechizo y toca el suelo para lanzarlo.'
-      : 'Clic izquierdo: moverte · Teclas 1–5: lanzar el hechizo hacia el cursor<br>Clic derecho o Espacio: lanzar el hechizo seleccionado · WASD también mueve';
+    this.help(touch, true);
+    $('view').addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); this.onView(); });
     $('retry').addEventListener('click', () => this.onRetry());
     $('build').textContent = __BUILD__;
     this.select(0);
+  }
+
+  /** Texto de ayuda según el dispositivo y la vista. */
+  help(touch: boolean, tp: boolean): void {
+    $('help').innerHTML = tp
+      ? (touch
+        ? 'Joystick abajo a la izquierda para moverte · Arrastra para girar la cámara<br>Toca un hechizo para lanzarlo al enemigo más cercano, o toca el suelo para elegir el punto.'
+        : 'WASD: moverte · Arrastra con el botón derecho: girar la cámara · Rueda: acercar<br>Teclas 1–5: lanzar hacia el cursor · Clic derecho o Espacio: hechizo seleccionado · V: cambiar de vista')
+      : (touch
+        ? 'Joystick en la parte inferior izquierda para moverte.<br>Elige un hechizo y toca el suelo para lanzarlo.'
+        : 'Clic izquierdo: moverte · Teclas 1–5: lanzar el hechizo hacia el cursor<br>Clic derecho o Espacio: lanzar el hechizo seleccionado · WASD también mueve · V: cambiar de vista');
+    $('help').style.opacity = '1'; this.helpT = 9;
   }
 
   select(i: number): void {

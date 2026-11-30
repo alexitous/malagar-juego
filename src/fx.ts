@@ -76,7 +76,7 @@ export class Particles {
         gl_PointSize = aAge>=1. ? 0. : aSize*grow*uScale/(-mv.z); }`;
     // Cada partícula es un jirón con textura que se deshace al envejecer, no un disco con degradado
     const puff = /* glsl */ `
-      uniform sampler2D tNoise; varying float vAge; varying float vKind; varying float vSeed;
+      uniform sampler2D tNoise; uniform float uGain; varying float vAge; varying float vKind; varying float vSeed;
       float puff(out float dens, float th){
         vec2 p=gl_PointCoord-.5; float ang=vSeed*6.283+vAge*(vSeed-.5)*3.; float c=cos(ang), s=sin(ang);
         vec2 q=vec2(c*p.x-s*p.y, s*p.x+c*p.y); vec2 o=vec2(vSeed*7.31, vSeed*3.17);
@@ -94,10 +94,10 @@ export class Particles {
           gl_FragColor=vec4(mix(vec3(1.,.85,.5), vec3(1.,.3,.04), vAge)*1.4, e); return; }
         float th=mix(.1,.62,vAge); float dens; float a=puff(dens, th);
         float temp=clamp((dens-th)*1.05,0.,1.)*(1.-vAge*.85);
-        a*=(1.-vAge*vAge)*.36;
+        a*=(1.-vAge*vAge)*.36*uGain;
         gl_FragColor=vec4(fireRamp(temp), a); }`;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: 600 }, tNoise: { value: noiseTexture() } }, vertexShader, fragmentShader,
+      uniforms: { uScale: { value: 600 }, uGain: { value: 1 }, tNoise: { value: noiseTexture() } }, vertexShader, fragmentShader,
       blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, transparent: true,
     });
     this.points = new THREE.Points(this.geo, this.mat);
@@ -106,6 +106,8 @@ export class Particles {
   }
 
   setScale(v: number): void { this.mat.uniforms.uScale.value = v; }
+  /** Opacidad global: de cerca (tercera persona) las partículas se solapan mucho más y hay que bajarla. */
+  setGain(v: number): void { this.mat.uniforms.uGain.value = v; }
 
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, kind = 0): void {
     const i = this.cursor; this.cursor = (i + 1) % this.n;
@@ -265,7 +267,10 @@ export class Glows extends Pool {
 }
 
 /** Lenguas de fuego (planos verticales de cara a la cámara): muro, rastro y cráteres. */
+const UP = new THREE.Vector3(0, 1, 0);
 export class Flames extends Pool {
+  /** Posición de la cámara: cada llama gira sobre su eje vertical para mirarla. */
+  cam = new THREE.Vector3(0, 10, 10);
   constructor(cap = 400) {
     super(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), new THREE.ShaderMaterial({
       uniforms: { uTime: { value: 0 }, tNoise: { value: noiseTexture() } },
@@ -291,7 +296,7 @@ export class Flames extends Pool {
     }), cap, 4);
   }
   add(x: number, z: number, w: number, h: number, alpha: number, seed: number, y = 0): void {
-    this.q.identity(); this.push(x, y, z, w, h, 1, alpha, seed, 0, 0);
+    this.q.setFromAxisAngle(UP, Math.atan2(this.cam.x - x, this.cam.z - z)); this.push(x, y, z, w, h, 1, alpha, seed, 0, 0);
   }
 }
 
@@ -397,4 +402,27 @@ export function groundTexture(): THREE.CanvasTexture {
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
+}
+
+/** Cielo nocturno: degradado, estrellas y luna. Va centrado en la cámara y no escribe profundidad. */
+export function skyDome(moon: THREE.Vector3): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 12), new THREE.ShaderMaterial({
+    uniforms: { uMoon: { value: moon.clone().normalize() } },
+    vertexShader: /* glsl */ `varying vec3 vD; void main(){ vD=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+    fragmentShader: /* glsl */ `uniform vec3 uMoon; varying vec3 vD; ${NOISE}
+      void main(){ vec3 d=normalize(vD); float h=clamp(d.y,0.,1.);
+        vec3 col=mix(vec3(.016,.024,.045), vec3(.004,.006,.016), pow(h,.5));
+        col+=vec3(.05,.035,.02)*pow(1.-h,6.);                                  // resplandor del pueblo en el horizonte
+        vec2 sp=vec2(atan(d.z,d.x)*30., d.y*48.); vec2 c=floor(sp);
+        float st=step(.9,hash(c))*smoothstep(.1,.0,length(fract(sp)-.5-(vec2(hash(c+3.),hash(c+9.))-.5)*.6));
+        col+=vec3(.8,.85,1.)*st*(.25+.75*hash(c+5.))*smoothstep(.03,.25,d.y);
+        float md=dot(d,uMoon);
+        col+=vec3(.55,.62,.8)*smoothstep(.9992,.9996,md)+vec3(.1,.13,.22)*pow(max(md,0.),90.)+vec3(.03,.04,.07)*pow(max(md,0.),8.);
+        gl_FragColor=vec4(col,1.);
+        ${TONE}
+      }`,
+    side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+  }));
+  m.renderOrder = -10; m.frustumCulled = false;
+  return m;
 }

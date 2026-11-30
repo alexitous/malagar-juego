@@ -12,8 +12,10 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 5. **Lluvia de meteoritos**: 14 meteoritos caen sobre la zona elegida.
 
 ## Controles
-- **Móvil**: joystick en la parte inferior izquierda; toca un hechizo y luego el suelo para lanzarlo.
-- **PC**: clic izquierdo para moverte (o WASD), teclas 1–5 para lanzar hacia el cursor, clic derecho o Espacio para el hechizo seleccionado.
+Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona (por defecto) y cenital.
+- **Tercera persona, móvil**: joystick abajo a la izquierda; arrastra por la pantalla para girar la cámara; toca un hechizo para lanzarlo al enemigo más cercano o toca el suelo para elegir el punto.
+- **Tercera persona, PC**: WASD para moverte respecto a la cámara, arrastra con el botón derecho para girarla, rueda para acercar; teclas 1–5 lanzan hacia el cursor; clic derecho o Espacio lanza el hechizo seleccionado.
+- **Cenital**: joystick o clic izquierdo para moverte; elige hechizo y toca el suelo (móvil) o teclas 1–5 hacia el cursor (PC).
 
 ## Mapa de archivos
 - `src/sim.ts`: simulación pura (jugador, enemigos, hechizos, daño). Sin three ni DOM.
@@ -47,7 +49,7 @@ npm run shot      # prueba de humo sobre dist/ (o `node tools/shot.mjs https://�
 ## Para agentes
 - `?capture` detiene el reloj y desactiva las oleadas; `?shot` oculta la interfaz; `?seed=N` fija la semilla.
 - `window.lab`: `ready`, `step(dt, n, render)`, `cast(i, x, z)`, `move(x, z)`, `spawn(kind, x, z, hp)`,
-  `reset(seed, oleadas)`, `select(i)`, `zoom(k, x, z)`, `screen(x, z)`, `ground(cx, cy)`, `state()`.
+  `reset(seed, oleadas)`, `select(i)`, `camera(modo, yaw, pitch, dist)`, `zoom(k, x, z)` (solo cenital), `screen(x, z)`, `ground(cx, cy)`, `state()`.
 - Presupuestos: 5000 partículas de fuego y 700 de humo, 320 calcos, 128 halos, 400 llamas, 48 enemigos por tipo, menos de 40 llamadas de dibujo.
   No subirlos sin medir en un móvil real.
 - Los valores de daño, coste y duración están en `SPELLS` y en `Sim.cast` (`src/sim.ts`).

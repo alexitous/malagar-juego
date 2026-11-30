@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, tornadoMaterial } from './fx';
+import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, skyDome, tornadoMaterial } from './fx';
 import { HydraView } from './hydra';
-import { METEOR_COUNT, Sim, SimEvent } from './sim';
+import { METEOR_COUNT, STREET, Sim, SimEvent } from './sim';
 import calle from './calle.json';
 
 const R = Math.random;
@@ -61,6 +61,13 @@ export class View {
   blasts = new Blasts(24);
   hydra = new HydraView();
   zoom = 1;
+  /** 'tp' = tercera persona con cámara orbital detrás del personaje; 'top' = vista cenital fija. */
+  mode: 'tp' | 'top' = 'tp';
+  /** Hacia dónde mira la cámara en tercera persona: (sin, cos) de camYaw sobre el suelo; camPitch > 0 mira hacia abajo. */
+  camYaw = Math.PI / 2;
+  camPitch = 0.2;
+  tpDist = 5.6;
+  private sky!: THREE.Mesh;
   focus: { x: number; z: number } | null = null;
   decals = new Decals(320);
   time = 0;
@@ -100,6 +107,8 @@ export class View {
     this.scene.add(new THREE.HemisphereLight(0x5a6a96, 0x140e0c, 0.1));
     const moon = new THREE.DirectionalLight(0x8aa2ff, 0.18);
     moon.position.set(-4.5, 10, 5.5);
+    this.sky = skyDome(new THREE.Vector3(0.75, 0.42, -0.5));
+    this.scene.add(this.sky);
     this.scene.add(moon, this.torch);
     for (let i = 0; i < 3; i++) {
       const l = new THREE.PointLight(0xff6a1a, 0, 20, 1.7);
@@ -158,7 +167,7 @@ export class View {
     const flat = (color: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0, lightMap: luz, lightMapIntensity: LUZ, ...extra });
     const farol = tex('farol', true);
     const mats: Record<string, THREE.Material> = {
-      madera: pbr('madera', 0xb8a898), yeso: pbr('yeso', 0xd8d2c4), piedra: pbr('piedra', 0xa8a8a8), tierra: pbr('tierra', 0x9a948c, { normalScale: new THREE.Vector2(0.5, 0.5) }),
+      madera: pbr('madera', 0xb8a898), yeso: pbr('yeso', 0xd8d2c4), piedra: pbr('piedra', 0xa8a8a8), tierra: pbr('tierra', 0x9a948c, { normalScale: new THREE.Vector2(0.35, 0.35), roughnessMap: null, roughness: 1 }),
       teja: pbr('teja', 0x5c6068, { roughness: 0.75 }),
       papel: new THREE.MeshStandardMaterial({ color: 0x1a1208, emissive: 0xffffff, emissiveMap: tex('shoji', true), emissiveIntensity: 1.5, roughness: 1 }),
       farol: new THREE.MeshStandardMaterial({ color: 0x1a1208, emissive: 0xffb060, emissiveMap: farol, emissiveIntensity: 2.6, roughness: 1 }),
@@ -560,7 +569,9 @@ export class View {
       l.intensity = s ? s.p : 0;
       if (s) l.position.set(s.x, s.y, s.z);
     });
-    this.torch.position.set(sim.player.x, 3.2, sim.player.z + 0.8);
+    // la luz del personaje se pone del lado de la cámara para que se le vea la espalda en tercera persona
+    if (this.mode === 'tp') this.torch.position.set(sim.player.x - Math.sin(this.camYaw) * 1.6, 2.9, sim.player.z - Math.cos(this.camYaw) * 1.6);
+    else this.torch.position.set(sim.player.x, 3.2, sim.player.z + 0.8);
     this.torch.intensity = 55 * (0.92 + 0.08 * Math.sin(t * 11));
 
     D.end(); G.end(); F.end(); B.end();
@@ -574,9 +585,35 @@ export class View {
     }
     this.shake = Math.max(0, this.shake - dt * 1.4);
     const sx = (R() - 0.5) * this.shake, sy = (R() - 0.5) * this.shake;
-    const cd = this.camDist * this.zoom;
-    this.camera.position.set(this.camTarget.x + sx, cd * 0.8 + sy, this.camTarget.z + cd * 0.6);
-    this.camera.lookAt(this.camTarget.x + sx, 1 + sy, this.camTarget.z);
+    const tp = this.mode === 'tp';
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = tp ? 16 : 30; fog.far = tp ? 62 : 72;
+    const fov = tp ? (this.camera.aspect < 1 ? 66 : 55) : 34;
+    if (this.camera.fov !== fov) { this.camera.fov = fov; this.resize(this.renderer.getPixelRatio()); }
+    if (tp) {
+      const cp = Math.cos(this.camPitch), dx = Math.sin(this.camYaw) * cp, dy = -Math.sin(this.camPitch), dz = Math.cos(this.camYaw) * cp;
+      const ty = 1.85;
+      // la cámara se acerca lo necesario para no salirse del pasillo de la calle ni hundirse en el suelo
+      let k = this.tpDist;
+      const zMin = -(STREET.z + 0.75), zMax = STREET.z + 0.35, xMax = STREET.x + 14.5;
+      const lim = (o: number, d: number, lo: number, hi: number) => { if (d > 1e-5) k = Math.min(k, Math.max(0.6, (o - lo) / d)); else if (d < -1e-5) k = Math.min(k, Math.max(0.6, (o - hi) / d)); };
+      lim(this.camTarget.z, dz, zMin, zMax); lim(this.camTarget.x, dx, -xMax, xMax); lim(ty, dy, 0.35, 30);
+      this.camera.position.set(this.camTarget.x - dx * k + sx, ty - dy * k + sy, this.camTarget.z - dz * k);
+      this.camera.lookAt(this.camTarget.x + dx * 4 + sx, ty + dy * 4 + sy, this.camTarget.z + dz * 4);
+    } else {
+      const cd = this.camDist * this.zoom;
+      this.camera.position.set(this.camTarget.x + sx, cd * 0.8 + sy, this.camTarget.z + cd * 0.6);
+      this.camera.lookAt(this.camTarget.x + sx, 1 + sy, this.camTarget.z);
+    }
+    this.particles.setGain(tp ? 0.5 : 1);
+    this.sky.position.copy(this.camera.position);
+    this.flames.cam.copy(this.camera.position);
+  }
+
+  /** Gira la cámara de tercera persona (radianes). */
+  orbit(dyaw: number, dpitch: number): void {
+    this.camYaw += dyaw;
+    this.camPitch = Math.max(-0.12, Math.min(1.05, this.camPitch + dpitch));
   }
 
   snapCamera(): void { this.camTarget.set(this.sim.player.x, 0, this.sim.player.z); }
@@ -599,8 +636,10 @@ export class View {
     this.v.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1, 0.5);
     this.ray.setFromCamera(new THREE.Vector2(this.v.x, this.v.y), this.camera);
     const o = this.ray.ray.origin, d = this.ray.ray.direction;
-    if (d.y > -1e-4) return null;
-    const k = -o.y / d.y;
+    // mirando al horizonte el rayo no toca el suelo (o lo toca lejísimos): se toma un punto a 45 m en esa dirección
+    const far = 45, h = Math.hypot(d.x, d.z);
+    let k = d.y < -1e-4 ? -o.y / d.y : Infinity;
+    if (k * h > far) { if (h < 1e-4) return null; k = far / h; }
     return { x: o.x + d.x * k, z: o.z + d.z * k };
   }
 
@@ -612,6 +651,6 @@ export class View {
 
   info(): { calls: number; triangles: number; particles: number } {
     const r = this.renderer.info.render;
-    return { calls: r.calls, triangles: r.triangles, particles: this.particles.alive + this.smoke.alive };
+    return { calls: r.calls, triangles: r.triangles, particles: this.particles.alive + this.smoke.alive, cam: { mode: this.mode, yaw: this.camYaw, pitch: this.camPitch } } as any;
   }
 }

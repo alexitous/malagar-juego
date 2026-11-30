@@ -34,6 +34,9 @@ async function open(viewport, touch) {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(URL0 + '?capture', { waitUntil: 'commit', timeout: 90000 });
   await page.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+  const mode = await page.evaluate(() => lab.state().cam.mode);
+  await page.evaluate(() => lab.camera('top'));   // las comprobaciones de hechizos usan la vista cenital fija
+  page.mode0 = mode;
   return page;
 }
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, name + '.png'), timeout: 120000 });
@@ -136,6 +139,36 @@ check('clic: el personaje camina al punto', Math.hypot(s.x - 5, s.z + 4) < 0.4, 
 await page.keyboard.press('3');
 s = await ev(page, () => lab.state());
 check('tecla 3: lanza el tornado', s.tornados.length === 1 && s.selected === 2);
+
+// 9. tercera persona
+check('tercera persona: es la vista por defecto', page.mode0 === 'tp', page.mode0);
+s = await ev(page, () => { lab.reset(1, false); lab.camera('tp', Math.PI / 2, 0.2, 6.5); lab.step(1 / 60, 30); const p = lab.state().player; return { c: lab.screen(p.x, p.z, 1.2), a: lab.screen(p.x + 10, p.z, 0), w: innerWidth, h: innerHeight }; });
+check('tercera persona: la cámara queda detrás del personaje', Math.abs(s.c.x - s.w / 2) < 30 && s.c.y > s.h * 0.45 && s.a.y < s.c.y, `personaje=${s.c.x.toFixed(0)},${s.c.y.toFixed(0)}`);
+await shot(page, 't1_tercera_persona');
+await page.keyboard.down('w');
+s = await ev(page, () => { lab.step(1 / 60, 60, false); return lab.state().player; });
+await page.keyboard.up('w');
+check('tercera persona: W avanza hacia donde mira la cámara', s.x > 4 && Math.abs(s.z) < 0.5, `${s.x.toFixed(1)},${s.z.toFixed(1)}`);
+await page.mouse.move(640, 300); await page.mouse.down({ button: 'right' }); await page.mouse.move(840, 300, { steps: 5 }); await page.mouse.up({ button: 'right' });
+s = await ev(page, () => { lab.step(1 / 60, 2); return lab.state(); });
+check('tercera persona: arrastrar con el botón derecho gira la cámara', Math.abs(s.cam.yaw - Math.PI / 2) > 0.5 && s.projectiles.length === 0, `yaw=${s.cam.yaw.toFixed(2)}`);
+await page.keyboard.down('w');
+s = await ev(page, () => { const a = lab.state().player; lab.step(1 / 60, 40, false); const b = lab.state().player; return { dx: b.x - a.x, dz: b.z - a.z, yaw: lab.state().cam.yaw }; });
+await page.keyboard.up('w');
+check('tercera persona: el avance sigue a la cámara girada', s.dx * Math.sin(s.yaw) + s.dz * Math.cos(s.yaw) > 2, `d=${s.dx.toFixed(1)},${s.dz.toFixed(1)}`);
+s = await ev(page, () => { lab.reset(1, false); lab.camera('tp', Math.PI / 2, 0.2, 6.5); lab.select(0); lab.spawn(0, 9, 1, 500); lab.spawn(1, 12, -2, 500); lab.step(1 / 60, 5); return lab.screen(9, 1, 0); });
+await page.mouse.click(s.x, s.y, { button: 'right' });
+s = await ev(page, () => { lab.step(1 / 60, 70); return lab.state(); });
+const cr = s.zones.find((z) => z.kind === 'crater');
+check('tercera persona: clic derecho sin arrastrar lanza al punto', !!cr && Math.hypot(cr.x - 9, cr.z - 1) < 0.6, JSON.stringify(cr));
+await shot(page, 't2_tercera_bola');
+for (const [n, sp, yaw, pitch, x, z] of [['t3_tercera_hidra', 3, Math.PI / 2, 0.12, 8, 0], ['t4_tercera_muro', 1, Math.PI / 2, 0.25, 8, 0], ['t5_tercera_meteoritos', 4, -Math.PI / 2, 0.2, -10, 0], ['t6_tercera_tornado', 2, Math.PI / 2 - 0.5, 0.22, 8, -3]]) {
+  await ev(page, ([sp, yaw, pitch, x, z]) => { lab.reset(1, false); lab.camera('tp', yaw, pitch, 6.5); lab.spawn(0, x + 3, z + 1, 1e5); lab.spawn(1, x + 5, z - 2, 1e5); lab.cast(sp, x, z); lab.step(1 / 60, sp === 3 ? 150 : 80); }, [sp, yaw, pitch, x, z]);
+  await shot(page, n);
+}
+s = await ev(page, () => { lab.reset(3, true); lab.camera('tp', Math.PI / 2, 0.2, 6.5); for (let i = 0; i < 60 * 12; i++) { lab.step(1 / 60, 1, false); if (i % 60 === 0) { lab.cast(0, 8, 1); lab.cast(4, 12, 0); lab.cast(1, 6, 0); } } lab.step(1 / 60, 1); return lab.state(); });
+check('tercera persona: presupuesto de dibujo', s.calls < 40, `calls=${s.calls} tris=${s.triangles}`);
+await shot(page, 't7_tercera_partida');
 await page.close();
 
 // 8. móvil vertical con toque
@@ -146,6 +179,15 @@ await m.touchscreen.tap(s.x, s.y);
 s = await ev(m, () => { lab.step(1 / 60, 100); return lab.state(); });
 check('móvil: tocar botón y suelo lanza los meteoritos', s.selected === 4 && (s.storms === 1 || s.zones.length > 0), `sel=${s.selected}`);
 await shot(m, '8_movil');
+s = await ev(m, () => { lab.reset(1, false); lab.camera('tp', Math.PI / 2, 0.2, 6.5); lab.spawn(0, 10, 1.5, 500); lab.step(1 / 60, 5); return 0; });
+await m.tap('.spell[data-spell="0"]');
+s = await ev(m, () => { lab.step(1 / 60, 70); return lab.state(); });
+const cm = s.zones.find((z) => z.kind === 'crater');
+check('móvil en tercera persona: tocar el hechizo lo lanza al enemigo más cercano', !!cm && Math.hypot(cm.x - 10, cm.z - 1.5) < 1, JSON.stringify(cm));
+await m.touchscreen.tap(300, 300);
+s = await ev(m, () => { lab.step(1 / 60, 2); return lab.state(); });
+check('móvil en tercera persona: un toque corto en pantalla lanza el hechizo elegido', s.projectiles.includes('fireball') || s.zones.length > 1, `proy=${s.projectiles.length}`);
+await shot(m, 't8_movil_tercera');
 await m.close();
 
 check('sin errores de consola', errors.length === 0, errors.slice(0, 3).join(' | '));
