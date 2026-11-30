@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Flames, Glows, Particles, emberMaterial, hydraNeckMaterial } from './fx';
+import { Flames, Glows, Particles, emberMaterial } from './fx';
 import { HYDRA_INTERVAL, Hydra, hydraHead } from './sim';
 
-const RINGS = 18, SIDES = 8, RV = SIDES + 1, MAX_NECKS = 12;
+const RINGS = 24, SIDES = 12, RV = SIDES + 1, MAX_NECKS = 12;
 const R = Math.random;
 const rr = (a: number, b: number) => a + R() * (b - a);
 
@@ -23,20 +23,26 @@ function part(g: THREE.BufferGeometry, c: [number, number, number], tip?: [numbe
 const DARK: [number, number, number] = [0.075, 0.018, 0.012];
 const HOT: [number, number, number] = [1.1, 0.3, 0.03];
 
-/** Material de cabeza y mandíbula: modelo esculpido con mapas horneados (color, normales, AO/lava/incandescente). */
-function headMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.Texture): THREE.ShaderMaterial {
+/** Piel de la hidra con mapas horneados (color, normales, AO/lava/incandescente).
+ *  instanced: cabeza y mandíbula (calor en instanceColor); si no, el tubo de los cuellos (calor en aHeat, textura repetida a lo largo). */
+function skinMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.Texture, instanced: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    side: instanced ? THREE.FrontSide : THREE.DoubleSide,
     uniforms: { uTime: { value: 0 }, tColor: { value: color }, tNormal: { value: normal }, tMask: { value: mask } },
-    vertexShader: /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
+    vertexShader: instanced ? /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
       void main(){ vUv=uv; vHeat=instanceColor.r-1.;
         vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vW=w.xyz;
-        vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
+        vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`
+      : /* glsl */ `attribute float aHeat; varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
+      void main(){ vUv=vec2(uv.x*3.2, uv.y); vHeat=aHeat-.28;
+        vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz;
+        vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: /* glsl */ `uniform float uTime; uniform sampler2D tColor, tNormal, tMask;
       varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
       void main(){
         vec3 base=texture2D(tColor,vUv).rgb; vec3 mk=texture2D(tMask,vUv).rgb; vec3 tn=texture2D(tNormal,vUv).xyz*2.-1.;
         // normal del mapa sin tangentes: base a partir de las derivadas en pantalla
-        vec3 Ng=normalize(vN); vec3 q0=dFdx(vW), q1=dFdy(vW); vec2 s0=dFdx(vUv), s1=dFdy(vUv);
+        vec3 Ng=normalize(vN); if(!gl_FrontFacing) Ng=-Ng; vec3 q0=dFdx(vW), q1=dFdy(vW); vec2 s0=dFdx(vUv), s1=dFdy(vUv);
         vec3 q1p=cross(q1,Ng), q0p=cross(Ng,q0); vec3 T=q1p*s0.x+q0p*s1.x, B=q1p*s0.y+q0p*s1.y;
         float det=max(dot(T,T),dot(B,B)); float sc=det==0.?0.:inversesqrt(det);
         vec3 N=normalize(T*(tn.x*sc)+B*(tn.y*sc)+Ng*tn.z);
@@ -47,7 +53,7 @@ function headMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.T
           + vec3(.4,.45,.62)*max(dot(N,L1),0.)
           + vec3(1.,.36,.08)*max(-N.y*.8+.25,0.)*(.9+heat)         // resplandor de la lava de abajo
           + vec3(1.,.5,.15)*max(dot(N,V),0.)*.18*heat;
-        vec3 col=base*lit*(.3+.7*mk.r)*1.5;
+        vec3 col=base*lit*(.3+.7*mk.r)*(vHeat<-.1?1.05:1.5);
         vec3 H=normalize(L1+V); col+=vec3(.5,.55,.7)*pow(max(dot(N,H),0.),28.)*.22*mk.r;        // brillo de roca húmeda
         col+=vec3(1.,.34,.06)*pow(1.-max(dot(N,V),0.),3.)*(.22+.35*heat)*mk.r;                 // contraluz cálido
         float fl=.75+.25*sin(uTime*5.+vUv.x*40.+vUv.y*31.);
@@ -68,7 +74,8 @@ export class HydraView {
   readonly group = new THREE.Group();
   private geo = new THREE.BufferGeometry();
   private pos: Float32Array; private nor: Float32Array; private heat: Float32Array;
-  private neckMat = hydraNeckMaterial();
+  private neckMat: THREE.ShaderMaterial | null = null;
+  private necks!: THREE.Mesh;
   private headMat: THREE.ShaderMaterial | null = null;
   private heads: THREE.InstancedMesh; private jaws: THREE.InstancedMesh; private spikes: THREE.InstancedMesh;
   private known = new Set<number>();
@@ -97,7 +104,7 @@ export class HydraView {
     this.geo.setAttribute('aHeat', new THREE.BufferAttribute(this.heat, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.geo.setIndex(idx);
-    const necks = new THREE.Mesh(this.geo, this.neckMat);
+    const necks = this.necks = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({ color: 0x140806 }));
     necks.frustumCulled = false;
     const mat = emberMaterial();
     const mk = (g: THREE.BufferGeometry, cap: number) => {
@@ -108,7 +115,7 @@ export class HydraView {
     // cabeza y mandíbula llegan con load(); hasta entonces, geometría vacía
     this.heads = mk(new THREE.BufferGeometry(), MAX_NECKS);
     this.jaws = mk(new THREE.BufferGeometry(), MAX_NECKS);
-    this.spikes = mk(part(new THREE.ConeGeometry(0.085, 0.5, 5).translate(0, 0.25, 0), [0.05, 0.035, 0.03], [0.3, 0.1, 0.04]), MAX_NECKS * RINGS);
+    this.spikes = mk(part(new THREE.ConeGeometry(0.07, 0.34, 5).translate(0, 0.17, 0), [0.035, 0.027, 0.024], [0.11, 0.06, 0.04]), MAX_NECKS * RINGS);
     this.group.add(necks, this.heads, this.jaws, this.spikes);
   }
 
@@ -117,11 +124,14 @@ export class HydraView {
     const tl = new THREE.TextureLoader();
     const tex = async (n: string, srgb: boolean) => {
       const t = await tl.loadAsync(`${base}hidra/${n}.webp`);
-      t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4;
+      t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4;
       return t;
     };
-    const [g, c, n, m] = await Promise.all([loader.loadAsync(base + 'hidra/hidra.glb'), tex('color', true), tex('normal', false), tex('mascara', false)]);
-    this.headMat = headMaterial(c, n, m);
+    const [g, c, n, m, nc, nn, nm] = await Promise.all([loader.loadAsync(base + 'hidra/hidra.glb'), tex('color', true), tex('normal', false), tex('mascara', false),
+      tex('cuello_color', true), tex('cuello_normal', false), tex('cuello_mascara', false)]);
+    this.headMat = skinMaterial(c, n, m, true);
+    this.neckMat = skinMaterial(nc, nn, nm, false);
+    this.necks.material = this.neckMat;
     g.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
@@ -135,7 +145,7 @@ export class HydraView {
     const fresh: Hydra[] = [];
     const ids = new Set(hydras.map((h) => h.id));
     for (const id of this.known) if (!ids.has(id)) this.known.delete(id);
-    this.neckMat.uniforms.uTime.value = t;
+    if (this.neckMat) this.neckMat.uniforms.uTime.value = t;
     if (this.headMat) this.headMat.uniforms.uTime.value = t;
     let neck = 0, spike = 0;
     for (const h of hydras) {

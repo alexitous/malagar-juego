@@ -10,12 +10,48 @@ const TONE = /* glsl */ `
   #include <tonemapping_fragment>
   #include <colorspace_fragment>`;
 
+/** Ruido fbm repetible en una textura pequeña (4 canales distintos): más barato y más rico que calcularlo por píxel. */
+let NOISE_TEX: THREE.DataTexture | null = null;
+export function noiseTexture(): THREE.DataTexture {
+  if (NOISE_TEX) return NOISE_TEX;
+  const S = 128, d = new Uint8Array(S * S * 4);
+  let seed = 1234567;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let c = 0; c < 4; c++) {
+    const f = new Float32Array(S * S);
+    let amp = 0.5;
+    for (const n of [4, 8, 16, 32]) {
+      const g = new Float32Array(n * n).map(rnd);
+      for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const fx = (x / S) * n, fy = (y / S) * n, ix = Math.floor(fx), iy = Math.floor(fy);
+        let tx = fx - ix, ty = fy - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+        const a = g[(iy % n) * n + (ix % n)], b = g[(iy % n) * n + ((ix + 1) % n)], e = g[((iy + 1) % n) * n + (ix % n)], h = g[((iy + 1) % n) * n + ((ix + 1) % n)];
+        f[y * S + x] += amp * (a + (b - a) * tx + (e - a) * ty + (a - b - e + h) * tx * ty);
+      }
+      amp *= 0.5;
+    }
+    let lo = 1e9, hi = -1e9;
+    for (const v of f) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (let i = 0; i < S * S; i++) d[i * 4 + c] = Math.round(((f[i] - lo) / (hi - lo)) * 255);
+  }
+  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  return (NOISE_TEX = t);
+}
+/** Color del fuego según su temperatura (0 = rescoldo rojo oscuro, 1 = núcleo casi blanco). */
+const RAMP = /* glsl */ `
+vec3 fireRamp(float t){
+  vec3 c=mix(vec3(.42,.035,.005), vec3(1.,.3,.025), smoothstep(0.,.35,t));
+  c=mix(c, vec3(1.,.68,.2), smoothstep(.35,.7,t));
+  return mix(c, vec3(1.,.94,.72), smoothstep(.78,1.,t)); }
+`;
+
 /** Partículas en un único Points. smoke=true: humo oscuro con mezcla normal en vez de fuego aditivo. */
 export class Particles {
   readonly points: THREE.Points;
   alive = 0;
   private pos: Float32Array; private vel: Float32Array; private age: Float32Array; private life: Float32Array;
-  private size: Float32Array; private a01: Float32Array; private kind: Float32Array;
+  private size: Float32Array; private a01: Float32Array; private kind: Float32Array; private seed: Float32Array;
   private cursor = 0;
   private geo = new THREE.BufferGeometry();
   private mat: THREE.ShaderMaterial;
@@ -25,33 +61,43 @@ export class Particles {
     this.smoke = smoke;
     this.pos = new Float32Array(n * 3); this.vel = new Float32Array(n * 3);
     this.age = new Float32Array(n); this.life = new Float32Array(n).fill(0);
-    this.size = new Float32Array(n); this.a01 = new Float32Array(n).fill(1); this.kind = new Float32Array(n);
+    this.size = new Float32Array(n); this.a01 = new Float32Array(n).fill(1); this.kind = new Float32Array(n); this.seed = new Float32Array(n);
+    this.geo.setAttribute('aSeed', new THREE.BufferAttribute(this.seed, 1));
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     this.geo.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1));
     this.geo.setAttribute('aAge', new THREE.BufferAttribute(this.a01, 1));
     this.geo.setAttribute('aKind', new THREE.BufferAttribute(this.kind, 1));
     const vertexShader = /* glsl */ `
-      attribute float aSize; attribute float aAge; attribute float aKind; uniform float uScale;
-      varying float vAge; varying float vKind;
-      void main(){ vAge=aAge; vKind=aKind; vec4 mv=modelViewMatrix*vec4(position,1.);
+      attribute float aSize; attribute float aAge; attribute float aKind; attribute float aSeed; uniform float uScale;
+      varying float vAge; varying float vKind; varying float vSeed;
+      void main(){ vAge=aAge; vKind=aKind; vSeed=aSeed; vec4 mv=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mv;
-        float grow = ${smoke ? '(0.7+1.6*aAge)' : '(aKind<0.5 ? (0.6+0.7*sin(min(aAge,1.)*3.1416)) : (1.-aAge*.6))'};
+        float grow = ${smoke ? '(0.8+1.9*aAge)' : '(aKind<0.5 ? 1.5*(0.65+0.6*sin(min(aAge,1.)*2.6)) : (1.-aAge*.6))'};
         gl_PointSize = aAge>=1. ? 0. : aSize*grow*uScale/(-mv.z); }`;
-    const fragmentShader = smoke ? /* glsl */ `
-      varying float vAge; varying float vKind;
-      void main(){ float d=length(gl_PointCoord-.5); float a=smoothstep(.5,.1,d);
-        vec3 col=mix(vec3(.13,.1,.09), vec3(.07,.07,.075), smoothstep(0.,.5,vAge));
-        a*=sin(min(vAge,1.)*3.1416)*.16;
-        gl_FragColor=vec4(col,a); }` : /* glsl */ `
-      varying float vAge; varying float vKind;
-      void main(){ float d=length(gl_PointCoord-.5); float a=smoothstep(.5,.05,d);
-        vec3 hot=vec3(1.,.92,.55), mid=vec3(1.,.45,.08), cold=vec3(.55,.06,.02);
-        vec3 col = vAge<.35 ? mix(hot,mid,vAge/.35) : mix(mid,cold,(vAge-.35)/.65);
-        if(vKind>0.5) col=mix(vec3(1.,.8,.4), vec3(1.,.3,.05), vAge);
-        a*= (1.-vAge) * (vKind>0.5 ? 1. : .7);
-        gl_FragColor=vec4(col*a, a); }`;
+    // Cada partícula es un jirón con textura que se deshace al envejecer, no un disco con degradado
+    const puff = /* glsl */ `
+      uniform sampler2D tNoise; varying float vAge; varying float vKind; varying float vSeed;
+      float puff(out float dens, float th){
+        vec2 p=gl_PointCoord-.5; float ang=vSeed*6.283+vAge*(vSeed-.5)*3.; float c=cos(ang), s=sin(ang);
+        vec2 q=vec2(c*p.x-s*p.y, s*p.x+c*p.y); vec2 o=vec2(vSeed*7.31, vSeed*3.17);
+        float n=texture2D(tNoise, q*.5+o+vec2(0.,vAge*.22)).r;
+        float n2=texture2D(tNoise, q*1.25+o*2.+vec2(0.,vAge*.45)).g;
+        dens=(1.-length(p)*2.)+(n-.5)*1.15+(n2-.5)*.5;
+        return smoothstep(th, th+.3, dens); }`;
+    const fragmentShader = smoke ? /* glsl */ `${puff}
+      void main(){ float dens; float a=puff(dens, mix(.1,.5,vAge));
+        vec3 col=mix(vec3(.11,.085,.075), vec3(.06,.06,.065), smoothstep(0.,.45,vAge))*(.75+.5*dens);
+        a*=sin(min(vAge,1.)*3.1416)*.2;
+        gl_FragColor=vec4(col,a); }` : /* glsl */ `${puff}${RAMP}
+      void main(){
+        if(vKind>.5){ float d=length(gl_PointCoord-.5); float e=smoothstep(.5,0.,d); e*=e*(1.-vAge)*(.7+.3*sin(vAge*40.+vSeed*20.));
+          gl_FragColor=vec4(mix(vec3(1.,.85,.5), vec3(1.,.3,.04), vAge)*1.4, e); return; }
+        float th=mix(.1,.62,vAge); float dens; float a=puff(dens, th);
+        float temp=clamp((dens-th)*1.05,0.,1.)*(1.-vAge*.85);
+        a*=(1.-vAge*vAge)*.36;
+        gl_FragColor=vec4(fireRamp(temp), a); }`;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: 600 } }, vertexShader, fragmentShader,
+      uniforms: { uScale: { value: 600 }, tNoise: { value: noiseTexture() } }, vertexShader, fragmentShader,
       blending: smoke ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, transparent: true,
     });
     this.points = new THREE.Points(this.geo, this.mat);
@@ -65,7 +111,7 @@ export class Particles {
     const i = this.cursor; this.cursor = (i + 1) % this.n;
     this.pos[i * 3] = x; this.pos[i * 3 + 1] = y; this.pos[i * 3 + 2] = z;
     this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
-    this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.kind[i] = kind; this.a01[i] = 0;
+    this.age[i] = 0; this.life[i] = life; this.size[i] = size; this.kind[i] = kind; this.a01[i] = 0; this.seed[i] = Math.random();
   }
 
   update(dt: number): void {
@@ -89,6 +135,7 @@ export class Particles {
     this.geo.attributes.aAge.needsUpdate = true;
     this.geo.attributes.aSize.needsUpdate = true;
     this.geo.attributes.aKind.needsUpdate = true;
+    this.geo.attributes.aSeed.needsUpdate = true;
   }
 }
 
@@ -221,24 +268,25 @@ export class Glows extends Pool {
 export class Flames extends Pool {
   constructor(cap = 400) {
     super(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 } },
+      uniforms: { uTime: { value: 0 }, tNoise: { value: noiseTexture() } },
       vertexShader: /* glsl */ `attribute vec4 aP; varying vec2 vUv; varying vec4 vP;
         void main(){ vUv=uv; vP=aP; gl_Position=projectionMatrix*viewMatrix*modelMatrix*instanceMatrix*vec4(position,1.); }`,
       fragmentShader: /* glsl */ `
-        uniform float uTime; varying vec2 vUv; varying vec4 vP; ${NOISE}
-        void main(){ vec2 uv=vUv; float seed=vP.y;
-          float y=uv.y;
-          float wob=(noise(vec2(y*2.5-uTime*2.+seed, seed))-.5)*.5*y;
-          float x=(uv.x-.5+wob)*2.;
-          float n=fbm(vec2(x*1.6+seed, y*2.6-uTime*3.+seed*1.7));
-          float n2=fbm(vec2(x*4.+seed*3., y*6.-uTime*5.2));
-          float width=mix(.8,.12,pow(y,.7));
-          float shape=1.-smoothstep(width*.2, width, abs(x)+(n2-.5)*.3);
-          float dens=shape*(1.15-y*.9)+(n-.5)*.95;
-          float f=smoothstep(.12,.7,dens)*smoothstep(0.,.08,y)*(1.-smoothstep(.85,1.,y));
-          vec3 col=mix(vec3(.75,.06,0.), vec3(1.,.4,.04), smoothstep(.15,.6,dens));
-          col=mix(col, vec3(1.,.8,.32), smoothstep(.7,1.15,dens));
-          gl_FragColor=vec4(col*f*vP.x, f*vP.x); }`,
+        uniform float uTime; uniform sampler2D tNoise; varying vec2 vUv; varying vec4 vP; ${RAMP}
+        void main(){ float y=vUv.y; float seed=vP.y;
+          // el aire caliente retuerce la llama: un ruido lento desplaza al rápido
+          vec2 w=texture2D(tNoise, vec2(vUv.x*.35+seed*.37, y*.3-uTime*.35+seed)).rg-.5;
+          float x=(vUv.x-.5)*2.+w.x*.8*y;
+          float n=texture2D(tNoise, vec2(x*.3+seed*.13, y*.28-uTime*.8)+w*.12).r;
+          float n2=texture2D(tNoise, vec2(x*.8+seed*.7, y*.65-uTime*1.6)+w*.2).g;
+          float width=mix(.8,.34,y);
+          float shape=1.-smoothstep(width*.25, width, abs(x));
+          float dens=shape*(1.1-y*.55)+(n-.5)*1.35+(n2-.5)*.6;
+          float th=.2+y*.5;                                            // arriba solo sobreviven lenguas sueltas
+          float a=smoothstep(th, th+.45, dens)*smoothstep(0.,.1,y)*(1.-smoothstep(.8,1.,y))*smoothstep(1.,.7,abs(vUv.x-.5)*2.);
+          float temp=clamp((dens-th)*.95,0.,1.)*(1.-y*.5);
+          a*=.8;
+          gl_FragColor=vec4(fireRamp(temp)*a*vP.x*.9, a*vP.x); }`,
       blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide,
     }), cap, 4);
   }
@@ -294,41 +342,6 @@ export function tornadoMaterial(): THREE.ShaderMaterial {
         col=mix(col, vec3(1.,.95,.65), smoothstep(.8,1.,n+band*.25)*(1.-vUv.y));
         gl_FragColor=vec4(col*f*uAlpha*1.5, f*uAlpha); }`,
     blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide,
-  });
-}
-
-/** Cuello de la hidra: placas de escamas oscuras con lava entre ellas. aHeat marca el fuego que sube. */
-export function hydraNeckMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: /* glsl */ `attribute float aHeat; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vHeat;
-      void main(){ vUv=uv; vHeat=aHeat; vec4 mv=modelViewMatrix*vec4(position,1.);
-        vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
-    fragmentShader: /* glsl */ `uniform float uTime; varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying float vHeat; ${NOISE}
-      void main(){ float u=vUv.x, v=vUv.y; vec3 N=normalize(vN);
-        // escamas: celdas de Voronoi que cierran al dar la vuelta al cuello (8 celdas en v)
-        vec2 g=vec2(u*15., v*8.); vec2 ip=floor(g), fp=fract(g); float f1=9., f2=9.;
-        for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
-          vec2 o=vec2(float(i),float(j)); vec2 c=ip+o; c.y=mod(c.y,8.);
-          vec2 r=o+vec2(hash(c),hash(c+7.3))*.8+.1-fp; float d=dot(r,r);
-          if(d<f1){ f2=f1; f1=d; } else if(d<f2){ f2=d; } }
-        float edge=sqrt(f2)-sqrt(f1);
-        float groove=1.-smoothstep(.0,.13,edge);
-        float plate=smoothstep(.05,.5,edge);
-        float n=fbm(vec2(u*5.-uTime*.7, v*7.));
-        float belly=smoothstep(.22,.0,abs(v-.75));
-        float heat=groove*(.05+.85*smoothstep(.4,.75,n)+belly*.4)+vHeat*(.45+groove);
-        vec3 L1=normalize(vec3(-.35,.8,.5));
-        vec3 lit=vec3(.15,.16,.22)*(.5+.5*N.y)+vec3(.4,.45,.62)*max(dot(N,L1),0.)+vec3(1.,.36,.08)*max(-N.y*.8+.25,0.);
-        vec3 crust=mix(vec3(.1,.04,.03), vec3(.27,.115,.075), plate*(.6+.6*n))*lit*1.05*(1.-.5*groove);
-        vec3 hot=mix(vec3(1.,.18,.01), vec3(1.,.66,.16), clamp(heat*1.2-.55,0.,1.));
-        vec3 col=mix(crust, hot*1.3, clamp(heat,0.,1.));
-        col+=vec3(.5,.55,.7)*pow(max(dot(N,normalize(L1+vV)),0.),28.)*.18*plate;
-        col+=vec3(1.,.34,.06)*pow(1.-abs(dot(N,vV)),3.)*.25;
-        gl_FragColor=vec4(col,1.);
-        ${TONE}
-      }`,
-    side: THREE.DoubleSide,
   });
 }
 

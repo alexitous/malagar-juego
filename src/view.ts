@@ -358,21 +358,21 @@ export class View {
       D.add(DECAL.SCORCH, cx, cz, len + z.r * 2.3, z.r * (line ? 3.2 : 2.3), yaw, fade, z.seed, 0.03 + (z.id % 7) * 0.002, line ? 0 : 1);
       D.add(DECAL.GLOW, cx, cz, len + z.r * 4.5, z.r * 4.5, yaw, lit * (line ? 0.5 : 0.8), 0, 0.045);
       // lenguas de fuego fijas en la zona
-      const nfl = line ? 5 : z.kind === 'crater' ? 8 : 3;
+      const nfl = line ? 2 : z.kind === 'crater' ? 5 : 2;
       for (let i = 0; i < nfl; i++) {
         const k = z.id * 7.13 + i * 3.71;
         let x: number, zz: number;
         if (line) { const u = (i + 0.2 + h01(k) * 0.6) / nfl; x = z.ax + (z.bx - z.ax) * u; zz = z.az + (z.bz - z.az) * u + (h01(k + 1) - 0.5) * z.r; }
         else { const a = h01(k) * 6.28, d = (0.25 + 0.6 * Math.sqrt(h01(k + 1))) * z.r; x = z.ax + Math.cos(a) * d; zz = z.az + Math.sin(a) * d; }
-        const hgt = (line ? 1.9 : z.kind === 'crater' ? 1.7 : 1.2) * (0.7 + 0.7 * h01(k + 2)) * (0.35 + 0.65 * lit) * grow;
-        F.add(x, zz, hgt * 1.0, hgt, lit * 0.85, k);
+        const hgt = (line ? 2.3 : z.kind === 'crater' ? 2.1 : 1.4) * (0.7 + 0.7 * h01(k + 2)) * (0.35 + 0.65 * lit) * grow;
+        F.add(x, zz, hgt * 1.5, hgt, lit * 0.6, k);
       }
-      const n = this.take('z' + z.id, (line ? 22 : 30) * lit, dt);
+      const n = this.take('z' + z.id, (line ? 34 : 40) * lit, dt);
       for (let i = 0; i < n; i++) {
         const u = R(), a = R() * Math.PI * 2, d = Math.sqrt(R()) * z.r * 0.85;
         const x = z.ax + (z.bx - z.ax) * u + Math.cos(a) * d, zz = z.az + (z.bz - z.az) * u + Math.sin(a) * d;
         if (R() < 0.3) P.emit(x, 0.2, zz, rr(-0.6, 0.6), rr(3, 6.5), rr(-0.6, 0.6), rr(0.6, 1.3), rr(0.2, 0.4), 1);
-        else P.emit(x, 0.1, zz, rr(-0.3, 0.3), rr(1.4, 3.4), rr(-0.3, 0.3), rr(0.4, 0.9), rr(1.1, 2), 0);
+        else P.emit(x, 0.15, zz, rr(-0.4, 0.4), rr(1.6, 3.8), rr(-0.4, 0.4), rr(0.45, 1.0), rr(1.3, 2.4), 0);
       }
       if (R() < (line ? 0.04 : 0.12) * lit) S.emit(cx + rr(-1, 1) * (len / 2 + z.r * 0.5), rr(0.8, 1.6), cz + rr(-1, 1) * z.r * 0.5, rr(-0.3, 0.3), rr(1.2, 2.2), rr(-0.3, 0.3), rr(1.6, 2.8), rr(2.5, 4.5), 0);
     }
@@ -533,9 +533,9 @@ export class View {
       const u = b.t / b.dur;
       if (u >= 1) continue;
       const e = 1 - Math.pow(1 - u, 3);
-      B.add(b.x, b.r * 0.25 * e, b.z, b.r * (0.2 + 0.55 * e), u, b.seed, 0.65);
-      B.add(b.x, b.r * (0.4 + 0.8 * e), b.z, b.r * (0.12 + 0.34 * e), Math.min(1, u * 1.25), b.seed + 3, 0.7);
-      G.add(b.x, b.r * 0.5, b.z, b.r * 4.5 * (0.5 + 0.5 * e), 1, 0.55, 0.16, (1 - u) * (1 - u) * 0.7);
+      B.add(b.x, b.r * 0.25 * e, b.z, b.r * (0.2 + 0.55 * e), u, b.seed, 0.42);
+      B.add(b.x, b.r * (0.4 + 0.8 * e), b.z, b.r * (0.12 + 0.34 * e), Math.min(1, u * 1.25), b.seed + 3, 0.45);
+      G.add(b.x, b.r * 0.5, b.z, b.r * 4.5 * (0.5 + 0.5 * e), 1, 0.55, 0.16, (1 - u) * (1 - u) * 0.42);
     }
     this.booms = this.booms.filter((b) => b.t < b.dur);
 
