@@ -197,7 +197,8 @@ export class View {
 
   async load(base: string): Promise<void> {
     const loader = new GLTFLoader();
-    const [body, sword] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), this.loadStreet(base, loader), this.hydra.load(base, loader)]);
+    const [body, sword, croc] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), loader.loadAsync(base + 'croc.glb'), this.loadStreet(base, loader), this.hydra.load(base, loader)]);
+    this.useEnemyModel(croc.scene);
     this.model.add(body.scene);
     body.scene.updateMatrixWorld(true);
     body.scene.traverse((o) => {
@@ -222,6 +223,24 @@ export class View {
       this.model.add(s);
       this.model.updateMatrixWorld(true);
       hand.attach(s);
+    }
+  }
+
+  /** Los dos tipos de enemigo usan el modelo de Crocodile (altura 1 en el archivo, pies en y=0, mira a +Z):
+   *  el necrófago a tamaño de persona y el bruto más grande. El color por instancia sigue sirviendo para el destello y la muerte. */
+  private useEnemyModel(root: THREE.Object3D): void {
+    let mesh: THREE.Mesh | null = null;
+    root.traverse((o) => { if (!mesh && (o as THREE.Mesh).isMesh) mesh = o as THREE.Mesh; });
+    if (!mesh) return;
+    const src = mesh as THREE.Mesh;
+    src.updateWorldMatrix(true, false);
+    const mat = src.material as THREE.MeshStandardMaterial;
+    mat.vertexColors = false; mat.roughness = 0.75; mat.metalness = 0;
+    for (const [k, h] of [[0, 1.95], [1, 2.75]] as const) {
+      const g = src.geometry.clone().applyMatrix4(src.matrixWorld).scale(h, h, h);
+      const m = this.enemyMesh[k];
+      m.geometry.dispose(); (m.material as THREE.Material).dispose();
+      m.geometry = g; m.material = mat;
     }
   }
 

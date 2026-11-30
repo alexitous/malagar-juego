@@ -28,6 +28,7 @@ Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.
+- `public/croc.glb`: modelo de los enemigos (Crocodile, 12.000 triángulos, color y normales horneados a 1024). Los dos tipos lo usan: el necrófago a 1,95 m y el bruto a 2,75 m. Se genera con `tools/enemigo/bl_enemy.py` (remallado por vóxeles + reducción + horneado desde el modelo de TRELLIS.2).
 - `public/calle/`: escenario (calle de poblado japonés de noche): `calle.glb` (solo geometría, 2 juegos de UV),
   texturas repetidas por material y `luz.webp` (mapa de luz horneado con la luna y los farolillos).
 - `src/calle.json`: límites jugables, obstáculos y posiciones de los faroles; lo escribe el script del escenario y lo leen `sim.ts` y `view.ts`.
