@@ -22,10 +22,15 @@ export const SPELLS: SpellDef[] = [
   { id: 'tornado', name: 'Tornado de fuego', mana: 22, cd: 4.5, range: 0 },
   { id: 'hydra', name: 'Hidra de fuego', mana: 30, cd: 8, range: 20 },
   { id: 'meteors', name: 'Lluvia de meteoritos', mana: 35, cd: 9, range: 24 },
+  { id: 'venom', name: 'Hidra de veneno', mana: 30, cd: 8, range: 20 },
 ];
 
 export const HYDRA_LIFE = 30;
 export const HYDRA_INTERVAL = 1.4;
+/** Hidra de veneno: escupe más despacio, pero envenena y deja charcos. */
+export const VENOM_INTERVAL = 1.7;
+/** Veneno: daño por segundo mientras dura, segundos que dura y cuánto frena (multiplica la velocidad). */
+export const POISON_DPS = 9, POISON_TIME = 5, POISON_SLOW = 0.6;
 export const METEOR_COUNT = 14;
 export const METEOR_RADIUS = 6.5;
 
@@ -42,15 +47,17 @@ export interface Enemy {
   atkT: number; flash: number; walk: number; dead: boolean; deathT: number;
   /** En este paso: cuerpo a cuerpo con el jugador / avanzando (para elegir animación). */
   atk: boolean; moving: boolean;
+  /** Segundos de veneno que le quedan. */
+  poison: number;
 }
 /** Segundos que el cadáver sigue en escena (animación de muerte). */
 export const DEATH_TIME = 2.6;
-export type ProjKind = 'fireball' | 'hydrabolt' | 'meteor';
+export type ProjKind = 'fireball' | 'hydrabolt' | 'venombolt' | 'meteor';
 export interface Projectile {
   id: number; kind: ProjKind; sx: number; sy: number; sz: number; tx: number; tz: number;
   t: number; dur: number; arc: number; r: number; dmg: number; x: number; y: number; z: number;
 }
-export type ZoneKind = 'crater' | 'trail' | 'meteor';
+export type ZoneKind = 'crater' | 'trail' | 'meteor' | 'poison';
 export interface Zone {
   id: number; kind: ZoneKind; ax: number; az: number; bx: number; bz: number;
   r: number; t: number; life: number; dps: number; seed: number;
@@ -66,6 +73,8 @@ export interface Tornado {
 export interface Hydra {
   id: number; x: number; z: number; yaw: number; t: number; life: number; cds: number[]; aims: number[]; shots: number;
   hasTarget: boolean;
+  /** Hidra de veneno en vez de fuego. */
+  venom: boolean;
 }
 /** Posición de reposo de la cabeza k de una hidra (la vista le añade balanceo). */
 export function hydraHead(h: Hydra, k: number): { x: number; y: number; z: number } {
@@ -140,7 +149,7 @@ export class Sim {
       : { radius: 0.75, hp: 190, speed: 1.8, dmg: 16 };
     const e: Enemy = {
       id: this.nextId++, kind, x, z, yaw: 0, radius: base.radius, hp: hp ?? base.hp, maxHp: hp ?? base.hp,
-      speed: base.speed, dmg: base.dmg, atkT: 0.6, flash: 0, walk: this.rnd() * 6, dead: false, deathT: 0, atk: false, moving: false,
+      speed: base.speed, dmg: base.dmg, atkT: 0.6, flash: 0, walk: this.rnd() * 6, dead: false, deathT: 0, atk: false, moving: false, poison: 0,
     };
     this.enemies.push(e);
     return e;
@@ -211,9 +220,10 @@ export class Sim {
         });
         break;
       case 'hydra':
+      case 'venom':
         this.hydras.push({
           id: this.nextId++, x: px, z: pz, yaw: p.yaw + Math.PI, t: 0, life: HYDRA_LIFE, cds: [0.2, 0.65, 1.1],
-          aims: [p.yaw + Math.PI, p.yaw + Math.PI, p.yaw + Math.PI], shots: 0, hasTarget: false,
+          aims: [p.yaw + Math.PI, p.yaw + Math.PI, p.yaw + Math.PI], shots: 0, hasTarget: false, venom: def.id === 'venom',
         });
         break;
       case 'meteors':
@@ -296,14 +306,20 @@ export class Sim {
     for (const e of this.enemies) {
       e.flash = Math.max(0, e.flash - dt);
       if (e.dead) { e.deathT += dt; e.atk = e.moving = false; continue; }
+      if (e.poison > 0) {
+        e.poison = Math.max(0, e.poison - dt);
+        this.damage(e, POISON_DPS * dt, false);
+        if (e.dead) continue;
+      }
       const dx = p.x - e.x, dz = p.z - e.z;
       const d = Math.hypot(dx, dz) || 1;
       e.yaw = Math.atan2(dx, dz);
       const reach = e.radius + 1.0;
       e.atk = !p.dead && d <= reach; e.moving = !p.dead && d > reach;
       if (!p.dead && d > reach) {
-        e.x += (dx / d) * e.speed * dt; e.z += (dz / d) * e.speed * dt;
-        e.walk += e.speed * dt;
+        const sp = e.speed * (e.poison > 0 ? POISON_SLOW : 1);
+        e.x += (dx / d) * sp * dt; e.z += (dz / d) * sp * dt;
+        e.walk += sp * dt;
       } else if (!p.dead) {
         e.atkT -= dt;
         if (e.atkT <= 0) {
@@ -375,7 +391,8 @@ export class Sim {
       let best: Enemy | null = null, bd = 17;
       for (const e of this.enemies) {
         if (e.dead) continue;
-        const d = Math.hypot(e.x - h.x, e.z - h.z);
+        // la de veneno prefiere a los que aún no están envenenados (reparte el veneno)
+        const d = Math.hypot(e.x - h.x, e.z - h.z) + (h.venom && e.poison > 1.5 ? 6 : 0);
         if (d < bd) { bd = d; best = e; }
       }
       h.hasTarget = !!best;
@@ -393,11 +410,15 @@ export class Sim {
         h.cds[k] -= dt;
         if (h.cds[k] > 0) continue;
         if (!best) { h.cds[k] = 0.25; continue; }
-        h.cds[k] = HYDRA_INTERVAL;
+        h.cds[k] = h.venom ? VENOM_INTERVAL : HYDRA_INTERVAL;
         h.shots++;
         const m = hydraHead(h, k);
         const len = Math.hypot(best.x - m.x, best.z - m.z);
-        this.projectiles.push({
+        this.projectiles.push(h.venom ? {
+          // escupitajo: más lento y en parábola, adelantado a donde va el objetivo
+          id: this.nextId++, kind: 'venombolt', sx: m.x, sy: m.y, sz: m.z, tx: best.x, tz: best.z, t: 0,
+          dur: Math.max(0.2, len / 14), arc: 1.4, r: 1.9, dmg: 8, x: m.x, y: m.y, z: m.z,
+        } : {
           id: this.nextId++, kind: 'hydrabolt', sx: m.x, sy: m.y, sz: m.z, tx: best.x, tz: best.z, t: 0,
           dur: Math.max(0.12, len / 20), arc: 0.4, r: 1.6, dmg: 20, x: m.x, y: m.y, z: m.z,
         });
@@ -431,6 +452,10 @@ export class Sim {
         this.explode(q.tx, q.tz, q.r, q.dmg, q.kind);
         if (q.kind === 'fireball') this.addZone('crater', q.tx, q.tz, q.tx, q.tz, 2.6, 7, 12);
         else if (q.kind === 'meteor') this.addZone('meteor', q.tx, q.tz, q.tx, q.tz, 1.7, 3.5, 10);
+        else if (q.kind === 'venombolt') {
+          for (const e of this.enemies) if (!e.dead && Math.hypot(e.x - q.tx, e.z - q.tz) < q.r + e.radius) e.poison = POISON_TIME;
+          this.addZone('poison', q.tx, q.tz, q.tx, q.tz, 1.5, 6, 6);
+        }
       }
     }
     this.projectiles = this.projectiles.filter((q) => q.t < q.dur);
@@ -440,7 +465,10 @@ export class Sim {
       z.t += dt;
       for (const e of this.enemies) {
         if (e.dead) continue;
-        if (segDist(e.x, e.z, z.ax, z.az, z.bx, z.bz) < z.r + e.radius * 0.5) this.damage(e, z.dps * dt, false);
+        if (segDist(e.x, e.z, z.ax, z.az, z.bx, z.bz) < z.r + e.radius * 0.5) {
+          this.damage(e, z.dps * dt, false);
+          if (z.kind === 'poison') e.poison = Math.max(e.poison, 2); // pisar el charco envenena
+        }
       }
     }
     this.zones = this.zones.filter((z) => z.t < z.life);

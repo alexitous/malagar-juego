@@ -111,6 +111,19 @@ await ev(page, () => lab.zoom(1));
 s = await ev(page, () => { lab.step(1 / 60, 60 * 27, false); const a = lab.state().hydras.length; lab.step(1 / 60, 60 * 1, false); return { a, b: lab.state().hydras.length }; });
 check('hidra: dura 30 s', s.a === 1 && s.b === 0, `a los 29.5s=${s.a} a los 30.5s=${s.b}`);
 
+// 4d. hidra de veneno
+s = await ev(page, () => {
+  lab.reset(1, false); lab.spawn(1, 9, -3, 1e6); lab.spawn(0, -2, -4.5, 1e6); lab.spawn(0, 8, 2, 1e6);
+  const ok = lab.cast(5, 4, -3); lab.step(1 / 60, 240);
+  return { ok, st: lab.state() };
+});
+check('hidra de veneno: aparece, escupe y deja charcos', s.ok && s.st.hydras.length === 1 && s.st.hydras[0].venom && s.st.hydras[0].shots >= 3 && s.st.zones.some((z) => z.kind === 'poison') && s.st.poisoned > 0,
+  `disparos=${s.st.hydras[0]?.shots} charcos=${s.st.zones.filter((z) => z.kind === 'poison').length} envenenados=${s.st.poisoned}`);
+await shot(page, '4d_veneno');
+await ev(page, () => { lab.zoom(0.5, 4.5, -1.5); lab.step(1 / 60, 1); });
+await shot(page, '4e_veneno_cerca');
+await ev(page, () => lab.zoom(1));
+
 // 5. meteoritos
 s = await ev(page, () => {
   lab.reset(1, false); for (let i = 0; i < 5; i++) lab.spawn(0, -6 + i, -4 + (i % 2) * 2, 500);

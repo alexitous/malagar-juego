@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, skyDome, tornadoMaterial } from './fx';
 import { HydraView } from './hydra';
 import { Crowd, Pose } from './crowd';
-import { DEATH_TIME, METEOR_COUNT, STREET, Sim, SimEvent } from './sim';
+import { DEATH_TIME, METEOR_COUNT, SPELLS, STREET, Sim, SimEvent } from './sim';
 import calle from './calle.json';
 
 const R = Math.random;
@@ -14,7 +14,7 @@ const ATTACK_HIT = 0.33, WALK_STRIDE = 1.3, JOG_STRIDE = 3.2;
 const rr = (a: number, b: number) => a + R() * (b - a);
 
 interface BoneRest { bone: THREE.Bone; rest: THREE.Quaternion; world: THREE.Quaternion; worldInv: THREE.Quaternion }
-interface Flash { x: number; y: number; z: number; t: number; dur: number; power: number }
+interface Flash { x: number; y: number; z: number; t: number; dur: number; power: number; venom?: boolean }
 /** Intensidad del mapa de luz: el archivo guarda radiancia/3 y three espera irradiancia (x pi). */
 const LUZ = 3 * Math.PI * 0.7;
 interface Shock { x: number; z: number; r: number; t: number; dur: number }
@@ -135,7 +135,7 @@ export class View {
     this.hpBars = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 0.11).translate(0.5, 0, 0), new THREE.MeshBasicMaterial({ color: 0xd02a1a, depthTest: false, fog: false }), 48);
     this.hpBars.frustumCulled = false; this.hpBars.count = 0; this.hpBars.renderOrder = 6;
     this.orbs = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xfff0c0, fog: false }), 64);
-    this.orbs.frustumCulled = false; this.orbs.count = 0;
+    this.orbs.frustumCulled = false; this.orbs.count = 0; this.orbs.setColorAt(0, this.col.setRGB(1, 1, 1));
     const rg = new THREE.IcosahedronGeometry(1, 1);
     rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(rg.attributes.position.count * 3).fill(0).map((_, i) => [0.17, 0.1, 0.08][i % 3]), 3));
     this.rocks = new THREE.InstancedMesh(rg, emberMaterial(true), 32);
@@ -291,7 +291,19 @@ export class View {
   handleEvents(events: SimEvent[]): void {
     const P = this.particles;
     for (const ev of events) {
-      if (ev.type === 'explosion') {
+      if (ev.type === 'explosion' && ev.kind === 'venombolt') {
+        // salpicadura de veneno: gotas que saltan, vapor y un destello verde
+        for (let i = 0; i < 30; i++) {
+          const a = R() * Math.PI * 2, sp = rr(1, 5);
+          P.emit(ev.x, 0.3, ev.z, Math.cos(a) * sp, rr(2, 6), Math.sin(a) * sp, rr(0.4, 0.8), rr(0.12, 0.26), 3);
+        }
+        for (let i = 0; i < 12; i++) {
+          const a = R() * Math.PI * 2, d = rr(0, ev.r * 0.6);
+          P.emit(ev.x + Math.cos(a) * d, 0.3, ev.z + Math.sin(a) * d, Math.cos(a) * rr(0.3, 1.2), rr(0.6, 2), Math.sin(a) * rr(0.3, 1.2), rr(0.9, 1.6), rr(1.4, 2.4), 2);
+        }
+        this.flashes.push({ x: ev.x, y: 1.2, z: ev.z, t: 0, dur: 0.35, power: 60, venom: true });
+        this.shocks.push({ x: ev.x, z: ev.z, r: ev.r * 0.8, t: 0, dur: 0.3 });
+      } else if (ev.type === 'explosion') {
         const big = ev.kind !== 'hydrabolt';
         const n = ev.kind === 'meteor' ? 70 : big ? 90 : 26;
         for (let i = 0; i < n; i++) {
@@ -319,7 +331,8 @@ export class View {
       } else if (ev.type === 'cast') {
         const p = this.sim.player;
         const hx = p.x + Math.sin(p.yaw) * 0.7, hz = p.z + Math.cos(p.yaw) * 0.7;
-        for (let i = 0; i < 14; i++) P.emit(hx, 1.7, hz, rr(-1.5, 1.5), rr(0, 2.5), rr(-1.5, 1.5), rr(0.2, 0.45), rr(0.5, 1.1), 0);
+        const vk = SPELLS[ev.spell]?.id === 'venom' ? 2 : 0;
+        for (let i = 0; i < 14; i++) P.emit(hx, 1.7, hz, rr(-1.5, 1.5), rr(0, 2.5), rr(-1.5, 1.5), rr(0.2, 0.45) * (vk ? 1.8 : 1), rr(0.5, 1.1), vk);
       } else if (ev.type === 'playerHit') {
         this.shake = Math.max(this.shake, 0.18);
       }
@@ -372,7 +385,10 @@ export class View {
         this.m4.compose(this.v.set(e.x, -sink * 0.6, e.z), this.q, this.v2.set(sc, sc, sc));
         C.mesh.setMatrixAt(n, this.m4);
         const tint = k ? [1.25, 0.82, 0.8] : [1, 1, 1];
-        C.mesh.setColorAt(n, this.col.setRGB(tint[0] + f * 2.5, tint[1] + f * 1.2, tint[2] + f * 0.4));
+        // envenenado: tono verdoso que late
+        const pz = e.poison > 0 && !e.dead ? Math.min(1, e.poison) * (0.75 + 0.25 * Math.sin(this.time * 6 + e.id)) : 0;
+        C.mesh.setColorAt(n, this.col.setRGB(tint[0] * (1 - 0.45 * pz) + f * 2.5, tint[1] * (1 + 0.35 * pz) + f * 1.2, tint[2] * (1 - 0.4 * pz) + f * 0.4));
+        if (pz > 0 && R() < 0.12) P.emit(e.x + rr(-0.3, 0.3), rr(0.8, 1.8) * sc, e.z + rr(-0.3, 0.3), rr(-0.2, 0.2), rr(0.3, 0.8), rr(-0.2, 0.2), rr(0.8, 1.4), rr(0.7, 1.2), 2);
         n++;
       } else {
         const i = counts[k];
@@ -409,6 +425,21 @@ export class View {
 
     // --- zonas ardiendo (cráteres, rastro del muro, impactos) ---
     for (const z of sim.zones) {
+      if (z.kind === 'poison') {
+        // charco de veneno: crece al caer, burbujea y suelta vapor
+        const fade = Math.min(1, (z.life - z.t) / 1.2), grow = 1 - Math.pow(1 - Math.min(1, z.t / 0.3), 3);
+        D.add(DECAL.VENOM, z.ax, z.az, z.r * 2.5 * grow, z.r * 2.3 * grow, z.seed * 6.28, fade, z.seed, 0.034 + (z.id % 7) * 0.002);
+        D.add(DECAL.VGLOW, z.ax, z.az, z.r * 4, z.r * 4, 0, fade * 0.45, 0, 0.045);
+        const n = this.take('z' + z.id, 9 * fade, dt);
+        for (let i = 0; i < n; i++) {
+          const a = R() * Math.PI * 2, d = Math.sqrt(R()) * z.r * 0.8;
+          const x = z.ax + Math.cos(a) * d, zz = z.az + Math.sin(a) * d;
+          if (R() < 0.35) P.emit(x, 0.1, zz, rr(-0.3, 0.3), rr(0.8, 2), rr(-0.3, 0.3), rr(0.3, 0.6), rr(0.08, 0.16), 3);
+          else P.emit(x, 0.15, zz, rr(-0.2, 0.2), rr(0.3, 0.9), rr(-0.2, 0.2), rr(1.2, 2.2), rr(1.2, 2.2), 2);
+        }
+        if (R() < 0.15 * fade) F.add(z.ax + rr(-0.5, 0.5) * z.r, z.az + rr(-0.5, 0.5) * z.r, 0.7, rr(0.4, 0.8), 0.25 * fade, z.id + R(), 0, true);
+        continue;
+      }
       const fade = 1 - z.t / z.life, lit = Math.min(1, fade * 2.5), grow = Math.min(1, z.t / 0.25);
       const len = Math.hypot(z.bx - z.ax, z.bz - z.az), line = len > 0.01;
       const cx = (z.ax + z.bx) / 2, cz = (z.az + z.bz) / 2;
@@ -503,31 +534,42 @@ export class View {
 
     // --- hidras ---
     for (const h of this.hydra.update(sim.hydras, t, { P, G, F })) {
-      // erupción al aparecer
+      const V = h.venom;
+      // erupción al aparecer (de lava o de veneno)
       for (let k = 0; k < 70; k++) {
         const a = R() * Math.PI * 2, d = rr(0, 1.6);
-        if (k % 3 === 0) P.emit(h.x + Math.cos(a) * d, 0.2, h.z + Math.sin(a) * d, Math.cos(a) * rr(1, 6), rr(5, 13), Math.sin(a) * rr(1, 6), rr(0.7, 1.5), rr(0.25, 0.5), 1);
-        else P.emit(h.x + Math.cos(a) * d, 0.2, h.z + Math.sin(a) * d, Math.cos(a) * rr(0.5, 3), rr(3, 9), Math.sin(a) * rr(0.5, 3), rr(0.4, 0.9), rr(1.5, 3), 0);
+        if (k % 3 === 0) P.emit(h.x + Math.cos(a) * d, 0.2, h.z + Math.sin(a) * d, Math.cos(a) * rr(1, 6), rr(5, 13), Math.sin(a) * rr(1, 6), rr(0.7, 1.5), V ? rr(0.15, 0.3) : rr(0.25, 0.5), V ? 3 : 1);
+        else P.emit(h.x + Math.cos(a) * d, 0.2, h.z + Math.sin(a) * d, Math.cos(a) * rr(0.5, 3), rr(3, 9) * (V ? 0.5 : 1), Math.sin(a) * rr(0.5, 3), rr(0.4, 0.9) * (V ? 2 : 1), rr(1.5, 3), V ? 2 : 0);
       }
       for (let k = 0; k < 8; k++) { const a = R() * 6.28; S.emit(h.x + Math.cos(a), 0.6, h.z + Math.sin(a), Math.cos(a) * 3, rr(1.5, 4), Math.sin(a) * 3, rr(1.4, 2.4), rr(3, 5), 0); }
       this.shocks.push({ x: h.x, z: h.z, r: 3.4, t: 0, dur: 0.45 });
-      this.booms.push({ x: h.x, z: h.z, r: 2.4, t: 0, dur: 0.55, seed: R() });
-      this.flashes.push({ x: h.x, y: 1.5, z: h.z, t: 0, dur: 0.5, power: 220 });
+      if (!V) this.booms.push({ x: h.x, z: h.z, r: 2.4, t: 0, dur: 0.55, seed: R() });
+      this.flashes.push({ x: h.x, y: 1.5, z: h.z, t: 0, dur: 0.5, power: V ? 160 : 220, venom: V });
       this.shake = Math.max(this.shake, 0.22);
     }
     for (const h of sim.hydras) {
+      const V = h.venom;
       const rise = Math.min(1, h.t / 0.6) * Math.min(1, Math.max(0, (h.life - h.t) / 0.6));
-      D.add(DECAL.SCORCH, h.x, h.z, 6.6, 6.6, h.id, rise, (h.id % 10) / 10, 0.03, 0);
-      D.add(DECAL.GLOW, h.x, h.z, 12, 12, 0, rise * 0.8, 0, 0.045);
-      D.add(DECAL.LAVA, h.x, h.z, 4.6 * rise, 4.6 * rise, h.id * 1.3, 1, (h.id % 7) / 7, 0.055);
-      G.add(h.x, 0.6, h.z, 6, 1, 0.4, 0.08, 0.16 * rise);
-      const nb = this.take('h' + h.id, 34 * rise, dt);
+      D.add(DECAL.SCORCH, h.x, h.z, 6.6, 6.6, h.id, rise * (V ? 0.6 : 1), (h.id % 10) / 10, 0.03, 0);
+      if (V) {
+        D.add(DECAL.VGLOW, h.x, h.z, 12, 12, 0, rise * 0.7, 0, 0.045);
+        D.add(DECAL.VENOM, h.x, h.z, 5.2 * rise, 5.2 * rise, h.id * 1.3, 1, (h.id % 7) / 7, 0.055);
+        G.add(h.x, 0.6, h.z, 6, 0.3, 1, 0.1, 0.14 * rise);
+      } else {
+        D.add(DECAL.GLOW, h.x, h.z, 12, 12, 0, rise * 0.8, 0, 0.045);
+        D.add(DECAL.LAVA, h.x, h.z, 4.6 * rise, 4.6 * rise, h.id * 1.3, 1, (h.id % 7) / 7, 0.055);
+        G.add(h.x, 0.6, h.z, 6, 1, 0.4, 0.08, 0.16 * rise);
+      }
+      const nb = this.take('h' + h.id, (V ? 20 : 34) * rise, dt);
       for (let k = 0; k < nb; k++) {
         const a = R() * Math.PI * 2, d = Math.sqrt(R()) * 1.9;
-        if (k % 4 === 0) P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, rr(-0.8, 0.8), rr(3, 7), rr(-0.8, 0.8), rr(0.6, 1.2), rr(0.2, 0.4), 1);
+        if (V) {
+          if (k % 3 === 0) P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, rr(-0.4, 0.4), rr(1, 2.5), rr(-0.4, 0.4), rr(0.3, 0.6), rr(0.1, 0.2), 3);
+          else P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, rr(-0.2, 0.2), rr(0.4, 1.2), rr(-0.2, 0.2), rr(1.2, 2.2), rr(1.4, 2.4), 2);
+        } else if (k % 4 === 0) P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, rr(-0.8, 0.8), rr(3, 7), rr(-0.8, 0.8), rr(0.6, 1.2), rr(0.2, 0.4), 1);
         else P.emit(h.x + Math.cos(a) * d, 0.1, h.z + Math.sin(a) * d, 0, rr(1.5, 3.2), 0, rr(0.3, 0.7), rr(1, 1.9), 0);
       }
-      for (let k = 0; k < 6; k++) { const a = h.id + k * 1.05, d = 1.5 + h01(h.id + k) * 0.5; F.add(h.x + Math.cos(a) * d, h.z + Math.sin(a) * d, 1.1, (1.1 + h01(k + h.id * 2) * 0.9) * rise, rise, h.id + k * 2.3); }
+      for (let k = 0; k < 6; k++) { const a = h.id + k * 1.05, d = 1.5 + h01(h.id + k) * 0.5; F.add(h.x + Math.cos(a) * d, h.z + Math.sin(a) * d, 1.1, (1.1 + h01(k + h.id * 2) * 0.9) * rise * (V ? 0.7 : 1), rise * (V ? 0.7 : 1), h.id + k * 2.3, 0, V); }
     }
 
     // --- proyectiles ---
@@ -552,8 +594,23 @@ export class View {
         G.add(q.x, q.y, q.z, 2, 1, 0.9, 0.6, 0.9);
         D.add(DECAL.RING, q.tx, q.tz, q.r * 2, q.r * 2, 0, 0.3 + 0.7 * u, 0, 0.05);
         D.add(DECAL.GLOW, q.tx, q.tz, q.r * 3.4, q.r * 3.4, 0, u * u, 0, 0.05);
+      } else if (q.kind === 'venombolt') {
+        // escupitajo de veneno: gota verde con estela de vapor y goteo
+        if (orbs < 64) {
+          const pulse = 1 + 0.15 * Math.sin(t * 30 + q.id);
+          this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.identity(), this.v2.set(0.2 * pulse, 0.2 / pulse, 0.2 * pulse));
+          this.orbs.setColorAt(orbs, this.col.setRGB(0.45, 1, 0.2));
+          this.orbs.setMatrixAt(orbs++, this.m4);
+        }
+        G.add(q.x, q.y, q.z, 2.6, 0.3, 1, 0.1, 0.75);
+        G.add(q.x, q.y, q.z, 1, 0.75, 1, 0.5, 0.9);
+        D.add(DECAL.VGLOW, q.x, q.z, 4, 4, 0, 0.5 / (1 + q.y * 0.4), 0, 0.05);
+        const vx = (q.tx - q.sx) / q.dur, vz = (q.tz - q.sz) / q.dur;
+        for (let k = 0; k < 3; k++) P.emit(q.x - vx * R() * 0.04, q.y, q.z - vz * R() * 0.04, vx * 0.15 + rr(-0.5, 0.5), rr(-0.2, 0.6), vz * 0.15 + rr(-0.5, 0.5), rr(0.4, 0.8), rr(0.5, 0.9), 2);
+        if (R() < 0.5) P.emit(q.x, q.y, q.z, vx * 0.2, -1, vz * 0.2, 0.6, rr(0.08, 0.15), 3);
       } else if (orbs < 64) {
         const fb = q.kind === 'fireball';
+        this.orbs.setColorAt(orbs, this.col.setRGB(1, 1, 1));
         const s = fb ? 0.36 : 0.22, pulse = 1 + 0.12 * Math.sin(t * 40 + q.id);
         this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.identity(), this.v2.setScalar(s * pulse));
         this.orbs.setMatrixAt(orbs++, this.m4);
@@ -571,6 +628,7 @@ export class View {
       }
     }
     this.orbs.count = orbs; this.orbs.instanceMatrix.needsUpdate = true;
+    if (this.orbs.instanceColor) this.orbs.instanceColor.needsUpdate = true;
     this.rocks.count = rocks; this.rocks.instanceMatrix.needsUpdate = true;
     for (const s of sim.storms) {
       if (s.spawned < METEOR_COUNT) {
@@ -606,9 +664,9 @@ export class View {
     this.shocks = this.shocks.filter((s) => s.t < s.dur);
     for (const f of this.flashes) f.t += dt;
     this.flashes = this.flashes.filter((f) => f.t < f.dur);
-    const src: { x: number; y: number; z: number; p: number }[] = this.flashes.map((f) => ({ x: f.x, y: f.y, z: f.z, p: f.power * (1 - f.t / f.dur) }));
+    const src: { x: number; y: number; z: number; p: number; v?: boolean }[] = this.flashes.map((f) => ({ x: f.x, y: f.y, z: f.z, p: f.power * (1 - f.t / f.dur), v: f.venom }));
     const fl = 0.85 + 0.15 * Math.sin(t * 17) * Math.sin(t * 7.3);
-    for (const h of sim.hydras) src.push({ x: h.x, y: 2.2, z: h.z, p: 70 * fl });
+    for (const h of sim.hydras) src.push({ x: h.x, y: 2.2, z: h.z, p: (h.venom ? 50 : 70) * fl, v: h.venom });
     for (const tw of sim.tornados) src.push({ x: tw.x, y: 2.5, z: tw.z, p: 110 * fl });
     for (const w of sim.walls) src.push({ x: w.x, y: 1.8, z: w.z, p: 120 * fl });
     for (const z of sim.zones) if (z.kind === 'crater') src.push({ x: z.ax, y: 1.2, z: z.az, p: 40 * fl * (1 - z.t / z.life) });
@@ -616,7 +674,7 @@ export class View {
     this.fireLights.forEach((l, i) => {
       const s = src[i];
       l.intensity = s ? s.p : 0;
-      if (s) l.position.set(s.x, s.y, s.z);
+      if (s) { l.position.set(s.x, s.y, s.z); l.color.setHex(s.v ? 0x6aff2a : 0xff6a1a); }
     });
     // la luz del personaje se pone del lado de la cámara para que se le vea la espalda en tercera persona
     if (this.mode === 'tp') this.torch.position.set(sim.player.x - Math.sin(this.camYaw) * 1.6, 2.9, sim.player.z - Math.cos(this.camYaw) * 1.6);

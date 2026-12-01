@@ -112,7 +112,7 @@ canvas.addEventListener('pointercancel', release);
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
-  if (k >= '1' && k <= '5') { const i = Number(k) - 1; hud.select(i); castAt(i, mouse.x, mouse.y); }
+  if (k >= '1' && k <= '6') { const i = Number(k) - 1; hud.select(i); castAt(i, mouse.x, mouse.y); }
   else if (k === ' ') { e.preventDefault(); castAt(hud.selected, mouse.x, mouse.y); }
   else if (k === 'r' && sim.player.dead) reset(sim.seed + 1);
   else if (k === 'v') setView(view.mode === 'tp' ? 'top' : 'tp');
@@ -202,7 +202,8 @@ const lab = {
     zones: sim.zones.map((z) => ({ kind: z.kind, x: (z.ax + z.bx) / 2, z: (z.az + z.bz) / 2 })),
     walls: sim.walls.map((w) => ({ x: w.x, z: w.z, dist: w.dist })),
     tornados: sim.tornados.map((t) => ({ x: t.x, z: t.z, lat: t.lat })),
-    hydras: sim.hydras.map((h) => ({ x: h.x, z: h.z, t: h.t, shots: h.shots })),
+    hydras: sim.hydras.map((h) => ({ x: h.x, z: h.z, t: h.t, shots: h.shots, venom: h.venom })),
+    poisoned: sim.enemies.filter((e) => !e.dead && e.poison > 0).length,
     storms: sim.storms.length,
     ...view.info(),
   }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STREET, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, SPELLS, Sim, makePillars, tri } from './sim';
+import { STREET, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, POISON_DPS, POISON_SLOW, POISON_TIME, SPELLS, Sim, makePillars, tri } from './sim';
 
 const DT = 1 / 60;
 function mk(): Sim {
@@ -109,6 +109,40 @@ describe('hidra de fuego', () => {
     s.cast(3, 0, 10);
     run(s, 5);
     expect(s.hydras[0].shots).toBe(0);
+  });
+});
+
+describe('hidra de veneno', () => {
+  it('escupe veneno: envenena, frena y deja charcos', () => {
+    const s = mk();
+    const e = s.spawnEnemy(1, 6, 10, 1e6);
+    e.speed = 0;
+    expect(s.cast(5, 0, 10)).toBe(true);
+    expect(s.hydras[0].venom).toBe(true);
+    let bolts = 0, puddles = 0, poisoned = false;
+    const seen = new Set<number>();
+    run(s, 10, () => {
+      for (const q of s.projectiles) if (q.kind === 'venombolt' && !seen.has(q.id)) { seen.add(q.id); bolts++; }
+      for (const z of s.zones) if (z.kind === 'poison' && !seen.has(z.id)) { seen.add(z.id); puddles++; }
+      if (e.poison > 0) poisoned = true;
+      expect(s.projectiles.some((q) => q.kind === 'hydrabolt')).toBe(false);
+    });
+    expect(bolts).toBeGreaterThan(10);
+    expect(puddles).toBeGreaterThan(5);
+    expect(poisoned).toBe(true);
+  });
+  it('el veneno hace daño con el tiempo y frena', () => {
+    const s = mk();
+    const e = s.spawnEnemy(0, 0, 14, 1000);
+    s.player.hp = 1e9; s.player.maxHp = 1e9;
+    run(s, 0.5);
+    const z0 = e.z, hp0 = e.hp;
+    e.poison = POISON_TIME;
+    run(s, 1);
+    expect(hp0 - e.hp).toBeCloseTo(POISON_DPS, 0);
+    expect(z0 - e.z).toBeLessThan(e.speed * 1.0 * POISON_SLOW + 0.05);
+    run(s, POISON_TIME);
+    expect(e.poison).toBe(0);
   });
 });
 

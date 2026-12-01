@@ -1,0 +1,28 @@
+// Capturas de cerca de la hidra de veneno en tercera persona (sin comprobaciones): xvfb-run -a node tools/veneno.mjs
+import { chromium } from 'playwright-core';
+import http from 'http'; import fs from 'fs'; import path from 'path';
+const ROOT = path.resolve('dist');
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.glb': 'model/gltf-binary' };
+const srv = http.createServer((q, r) => { let f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0])); if (f === ROOT || f.endsWith(path.sep)) f = path.join(ROOT, 'index.html');
+  fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': mime[path.extname(f)] || 'application/octet-stream' }); r.end(d); } }); }).listen(8770);
+const b = await chromium.launch({ executablePath: '/root/.hermes/tools/chromium-1248/chrome-linux64/chrome', args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 720 } });
+const errs = [];
+p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+await p.goto('http://localhost:8770/?capture', { waitUntil: 'commit', timeout: 90000 });
+await p.waitForFunction('window.lab && window.lab.ready', null, { timeout: 180000 });
+const shot = (n) => p.screenshot({ path: `shots/veneno_${n}.png`, timeout: 120000 });
+await p.evaluate(() => { lab.reset(3, false); lab.place(0, 0); lab.camera('tp', Math.PI / 2, 0.16, 7.5);
+  for (const [k, x, z] of [[0, 14, -2], [1, 16, 2], [0, 18, 0], [0, 15, 3.5]]) lab.spawn(k, x, z, 2000);
+  lab.cast(5, 5, 0); lab.step(1 / 60, 50); });
+await shot('1_aparece');
+await p.evaluate(() => { for (let i = 0; i < 160; i++) { lab.step(1 / 60, 1, false); const h = lab.hydraCds(); if (i > 60 && h && Math.min(...h) < 0.1 && Math.min(...h) > 0.02) break; } lab.step(1 / 60, 1); });
+await shot('2_carga');
+await p.evaluate(() => lab.step(1 / 60, 14)); await shot('3_escupe');
+await p.evaluate(() => lab.step(1 / 60, 90)); await shot('4_charcos');
+await p.evaluate(() => { lab.camera('tp', 1.0, 0.25, 11); lab.step(1 / 60, 30); }); await shot('5_lado');
+await p.evaluate(() => { lab.camera('top'); lab.step(1 / 60, 2); }); await shot('6_cenital');
+await p.evaluate(() => { lab.reset(4, false); lab.place(0, 0); lab.camera('tp', Math.PI / 2, 0.16, 7.5); lab.cast(3, 5, -3.5); lab.cast(5, 5, 3.5); lab.spawn(1, 16, 0, 1e6); lab.step(1 / 60, 140); });
+await shot('7_las_dos');
+console.log(JSON.stringify(await p.evaluate(() => lab.state().poisoned)), errs.join('\n'));
+await b.close(); srv.close();

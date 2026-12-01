@@ -44,6 +44,11 @@ vec3 fireRamp(float t){
   vec3 c=mix(vec3(.42,.035,.005), vec3(1.,.3,.025), smoothstep(0.,.35,t));
   c=mix(c, vec3(1.,.68,.2), smoothstep(.35,.7,t));
   return mix(c, vec3(1.,.94,.72), smoothstep(.78,1.,t)); }
+/** Lo mismo para el veneno: verde oscuro casi negro -> verde ácido -> amarillo pálido. */
+vec3 venomRamp(float t){
+  vec3 c=mix(vec3(.03,.12,.02), vec3(.25,.95,.08), smoothstep(0.,.4,t));
+  c=mix(c, vec3(.62,1.,.18), smoothstep(.4,.75,t));
+  return mix(c, vec3(.92,1.,.62), smoothstep(.82,1.,t)); }
 `;
 
 /** Partículas en un único Points. smoke=true: humo oscuro con mezcla normal en vez de fuego aditivo. */
@@ -72,7 +77,7 @@ export class Particles {
       varying float vAge; varying float vKind; varying float vSeed;
       void main(){ vAge=aAge; vKind=aKind; vSeed=aSeed; vec4 mv=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mv;
-        float grow = ${smoke ? '(0.8+1.9*aAge)' : '(aKind<0.5 ? 1.5*(0.65+0.6*sin(min(aAge,1.)*2.6)) : (1.-aAge*.6))'};
+        float grow = ${smoke ? '(0.8+1.9*aAge)' : '(aKind<0.5 ? 1.5*(0.65+0.6*sin(min(aAge,1.)*2.6)) : aKind>1.5 && aKind<2.5 ? 1.3*(0.7+0.9*aAge) : (1.-aAge*.6))'};
         gl_PointSize = aAge>=1. ? 0. : aSize*grow*uScale/(-mv.z); }`;
     // Cada partícula es un jirón con textura que se deshace al envejecer, no un disco con degradado
     const puff = /* glsl */ `
@@ -90,6 +95,12 @@ export class Particles {
         a*=sin(min(vAge,1.)*3.1416)*.2;
         gl_FragColor=vec4(col,a); }` : /* glsl */ `${puff}${RAMP}
       void main(){
+        if(vKind>2.5){ float d=length(gl_PointCoord-.5); float e=smoothstep(.5,.1,d); e*=e*(1.-vAge*vAge);   // gota de veneno
+          gl_FragColor=vec4(mix(vec3(.8,1.,.35), vec3(.2,.8,.05), vAge)*1.3, e); return; }
+        if(vKind>1.5){ float th=mix(.15,.6,vAge); float dens; float a=puff(dens, th);                  // vapor tóxico
+          float temp=clamp((dens-th)*.9,0.,1.)*(1.-vAge*.7);
+          a*=(1.-vAge)*.3*uGain;
+          gl_FragColor=vec4(venomRamp(temp), a); return; }
         if(vKind>.5){ float d=length(gl_PointCoord-.5); float e=smoothstep(.5,0.,d); e*=e*(1.-vAge)*(.7+.3*sin(vAge*40.+vSeed*20.));
           gl_FragColor=vec4(mix(vec3(1.,.85,.5), vec3(1.,.3,.04), vAge)*1.4, e); return; }
         float th=mix(.1,.62,vAge); float dens; float a=puff(dens, th);
@@ -127,7 +138,8 @@ export class Particles {
       alive++;
       const j = i * 3;
       if (smoke) { vel[j] *= drag; vel[j + 2] *= drag; vel[j + 1] = vel[j + 1] * drag + 1.4 * dt; }
-      else if (kind[i] > 0.5) vel[j + 1] -= 9 * dt; // las ascuas caen
+      else if (kind[i] > 1.5 && kind[i] < 2.5) { vel[j] *= 0.97; vel[j + 2] *= 0.97; vel[j + 1] = vel[j + 1] * 0.97 + 0.4 * dt; } // el vapor flota
+      else if (kind[i] > 0.5) vel[j + 1] -= 9 * dt; // las ascuas y las gotas caen
       pos[j] += vel[j] * dt; pos[j + 1] += vel[j + 1] * dt; pos[j + 2] += vel[j + 2] * dt;
       if (pos[j + 1] < 0.05 && vel[j + 1] < 0) { pos[j + 1] = 0.05; vel[j + 1] *= -0.3; }
       a01[i] = age[i] / life[i];
@@ -141,7 +153,7 @@ export class Particles {
   }
 }
 
-export const DECAL = { SCORCH: 0, RING: 1, SHADOW: 2, SHOCK: 3, LAVA: 4, GLOW: 5 } as const;
+export const DECAL = { SCORCH: 0, RING: 1, SHADOW: 2, SHOCK: 3, LAVA: 4, GLOW: 5, VENOM: 6, VGLOW: 7 } as const;
 
 /** Calcos sobre el suelo (quemaduras, avisos, sombras, ondas, lava) en un InstancedMesh. */
 export class Decals {
@@ -193,7 +205,20 @@ export class Decals {
             col=mix(lava, vec3(.04,.014,.01), crust*.92);
             col+=vec3(1.,.35,.05)*smoothstep(.12,0.,abs(r-.7+(n-.5)*.4))*.4;
             a=edge*fade;
-          } else { col=vec3(1.7,.55,.1); a=pow(max(0.,1.-r),1.7)*fade*.55; }
+          } else if(kind<5.5){ col=vec3(1.7,.55,.1); a=pow(max(0.,1.-r),1.7)*fade*.55; }
+          else if(kind<6.5){
+            // charco de veneno: borde irregular, burbujas que revientan y brillo ácido
+            float n=fbm(c*6.+vP.z*7.+vec2(uTime*.05,-uTime*.04));
+            float edge=smoothstep(1.,.7,r+(n-.5)*.6);
+            vec2 g=c*9.+vP.z*13.; vec2 id=floor(g); vec2 f=fract(g)-.5;
+            float h=fract(sin(dot(id,vec2(12.9898,78.233)))*43758.5453);
+            float ph=fract(uTime*(.35+h*.5)+h*7.);
+            float bub=smoothstep(.3*ph+.04,.3*ph,length(f-(vec2(h,fract(h*7.3))-.5)*.4))*step(.55,h)*(1.-ph);
+            float swirl=fbm(c*11.+vec2(uTime*.12,uTime*.07)+n*2.);
+            col=mix(vec3(.02,.08,.015), vec3(.22,.85,.06), smoothstep(.35,.75,swirl));
+            col+=vec3(.6,1.,.2)*(bub*1.4+smoothstep(.12,0.,abs(r-.78+(n-.5)*.5))*.35);
+            a=edge*fade*.92;
+          } else { col=vec3(.35,1.2,.12); a=pow(max(0.,1.-r),1.7)*fade*.5; }
           gl_FragColor=vec4(col,a);
           ${TONE}
         }`,
@@ -291,12 +316,13 @@ export class Flames extends Pool {
           float a=smoothstep(th, th+.45, dens)*smoothstep(0.,.1,y)*(1.-smoothstep(.8,1.,y))*smoothstep(1.,.7,abs(vUv.x-.5)*2.);
           float temp=clamp((dens-th)*.95,0.,1.)*(1.-y*.5);
           a*=.8;
-          gl_FragColor=vec4(fireRamp(temp)*a*vP.x*.9, a*vP.x); }`,
+          gl_FragColor=vec4((vP.z>.5 ? venomRamp(temp) : fireRamp(temp))*a*vP.x*.9, a*vP.x); }`,
       blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide,
     }), cap, 4);
   }
-  add(x: number, z: number, w: number, h: number, alpha: number, seed: number, y = 0): void {
-    this.q.setFromAxisAngle(UP, Math.atan2(this.cam.x - x, this.cam.z - z)); this.push(x, y, z, w, h, 1, alpha, seed, 0, 0);
+  /** venom: llama verde de veneno en vez de fuego. */
+  add(x: number, z: number, w: number, h: number, alpha: number, seed: number, y = 0, venom = false): void {
+    this.q.setFromAxisAngle(UP, Math.atan2(this.cam.x - x, this.cam.z - z)); this.push(x, y, z, w, h, 1, alpha, seed, venom ? 1 : 0, 0);
   }
 }
 

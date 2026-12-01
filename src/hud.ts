@@ -6,12 +6,14 @@ const $ = (id: string) => document.getElementById(id)!;
 function drawIcon(c: HTMLCanvasElement, i: number): void {
   c.width = c.height = 96;
   const g = c.getContext('2d')!;
+  const venom = i === 5;
   const bg = g.createRadialGradient(48, 52, 4, 48, 48, 60);
-  bg.addColorStop(0, '#5a1c08'); bg.addColorStop(1, '#120805');
+  bg.addColorStop(0, venom ? '#1f4a0a' : '#5a1c08'); bg.addColorStop(1, venom ? '#061003' : '#120805');
   g.fillStyle = bg; g.fillRect(0, 0, 96, 96);
   const orb = (x: number, y: number, r: number) => {
     const gr = g.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, '#fff6c0'); gr.addColorStop(0.35, '#ffb030'); gr.addColorStop(1, 'rgba(255,60,0,0)');
+    if (venom) { gr.addColorStop(0, '#f4ffc0'); gr.addColorStop(0.35, '#7aff30'); gr.addColorStop(1, 'rgba(40,200,0,0)'); }
+    else { gr.addColorStop(0, '#fff6c0'); gr.addColorStop(0.35, '#ffb030'); gr.addColorStop(1, 'rgba(255,60,0,0)'); }
     g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
   };
   const flame = (x: number, y: number, w: number, h: number) => {
@@ -31,10 +33,14 @@ function drawIcon(c: HTMLCanvasElement, i: number): void {
   } else if (i === 2) {
     g.strokeStyle = '#ff9a30';
     for (let k = 0; k < 6; k++) { g.lineWidth = 5; g.beginPath(); g.ellipse(48 + Math.sin(k) * 3, 82 - k * 13, 8 + k * 6, 4 + k, 0, 0.4, 5.6); g.stroke(); }
-  } else if (i === 3) {
-    g.strokeStyle = '#ff8a20'; g.lineWidth = 8;
+  } else if (i === 3 || i === 5) {
+    g.strokeStyle = venom ? '#5ad420' : '#ff8a20'; g.lineWidth = 8;
     for (const [x, y, cx] of [[22, 30, 20], [48, 16, 48], [74, 30, 76]]) {
       g.beginPath(); g.moveTo(48, 88); g.quadraticCurveTo(cx, 62, x, y + 6); g.stroke(); orb(x, y, 13);
+    }
+    if (venom) { // gotas que caen de las bocas
+      g.fillStyle = '#b6ff60';
+      for (const [x, y] of [[22, 50], [74, 52], [48, 36], [30, 66]]) { g.beginPath(); g.arc(x, y, 3.2, 0, 7); g.moveTo(x - 3, y - 1); g.lineTo(x, y - 8); g.lineTo(x + 3, y - 1); g.fill(); }
     }
   } else {
     g.strokeStyle = '#ff7a20'; g.lineWidth = 5;
@@ -78,10 +84,10 @@ export class Hud {
     $('help').innerHTML = tp
       ? (touch
         ? 'Joystick abajo a la izquierda para moverte · Arrastra para girar la cámara<br>Toca un hechizo para lanzarlo al enemigo más cercano, o toca el suelo para elegir el punto.'
-        : 'WASD: moverte · Arrastra con el botón derecho: girar la cámara · Rueda: acercar<br>Teclas 1–5: lanzar hacia el cursor · Clic derecho o Espacio: hechizo seleccionado · V: cambiar de vista')
+        : 'WASD: moverte · Arrastra con el botón derecho: girar la cámara · Rueda: acercar<br>Teclas 1–6: lanzar hacia el cursor · Clic derecho o Espacio: hechizo seleccionado · V: cambiar de vista')
       : (touch
         ? 'Joystick en la parte inferior izquierda para moverte.<br>Elige un hechizo y toca el suelo para lanzarlo.'
-        : 'Clic izquierdo: moverte · Teclas 1–5: lanzar el hechizo hacia el cursor<br>Clic derecho o Espacio: lanzar el hechizo seleccionado · WASD también mueve · V: cambiar de vista');
+        : 'Clic izquierdo: moverte · Teclas 1–6: lanzar el hechizo hacia el cursor<br>Clic derecho o Espacio: lanzar el hechizo seleccionado · WASD también mueve · V: cambiar de vista');
     $('help').style.opacity = '1'; this.helpT = 9;
   }
 

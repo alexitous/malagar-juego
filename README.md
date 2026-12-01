@@ -2,7 +2,7 @@
 
 Juego: https://alexitous.github.io/malagar-juego/
 
-Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco hechizos de fuego.
+Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco hechizos de fuego y uno de veneno.
 
 ## Hechizos
 1. **Bola de fuego**: impacta en el punto elegido y deja un cráter ardiendo.
@@ -10,12 +10,13 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 3. **Tornado de fuego**: avanza en zigzag y atrae a los enemigos cercanos.
 4. **Hidra de fuego**: aparece en el punto elegido, dura 30 s y sus tres cabezas disparan bolas de fuego.
 5. **Lluvia de meteoritos**: 14 meteoritos caen sobre la zona elegida.
+6. **Hidra de veneno**: como la de fuego (30 s, tres cabezas), pero escupe veneno en parábola: envenena a los que alcanza (9 de daño por segundo durante 5 s y van al 60 % de velocidad) y deja charcos que envenenan a quien los pisa. Prefiere apuntar a los que aún no están envenenados.
 
 ## Controles
 Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona (por defecto) y cenital.
 - **Tercera persona, móvil**: joystick abajo a la izquierda; arrastra por la pantalla para girar la cámara; toca un hechizo para lanzarlo al enemigo más cercano o toca el suelo para elegir el punto.
-- **Tercera persona, PC**: WASD para moverte respecto a la cámara, arrastra con el botón derecho para girarla, rueda para acercar; teclas 1–5 lanzan hacia el cursor; clic derecho o Espacio lanza el hechizo seleccionado.
-- **Cenital**: joystick o clic izquierdo para moverte; elige hechizo y toca el suelo (móvil) o teclas 1–5 hacia el cursor (PC).
+- **Tercera persona, PC**: WASD para moverte respecto a la cámara, arrastra con el botón derecho para girarla, rueda para acercar; teclas 1–6 lanzan hacia el cursor; clic derecho o Espacio lanza el hechizo seleccionado.
+- **Cenital**: joystick o clic izquierdo para moverte; elige hechizo y toca el suelo (móvil) o teclas 1–6 hacia el cursor (PC).
 
 ## Mapa de archivos
 - `src/sim.ts`: simulación pura (jugador, enemigos, hechizos, daño). Sin three ni DOM.
@@ -24,7 +25,7 @@ Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona
 - `src/fx.ts`: partículas de fuego y humo, calcos del suelo, halos, lenguas de fuego, explosiones y materiales.
 - `src/hydra.ts`: hidra (cuellos en tubo sobre una curva, cabeza esculpida con mandíbula aparte, púas).
 - `public/hidra/`: cabeza y mandíbula (`hidra.glb`, 6.900 triángulos) con mapas horneados de color, normales y máscara (AO, lava, incandescente).
-- `tools/hidra/`: `sdf.py` esculpe la cabeza como campo de distancias, `bl_bake.py` hornea alta sobre baja en Blender, `tex.py` monta las texturas; `cuello.py` genera la piel repetible de los cuellos; `tools/hidra.mjs` saca capturas de cerca.
+- `tools/hidra/`: `sdf.py` esculpe la cabeza como campo de distancias, `bl_bake.py` hornea alta sobre baja en Blender, `tex.py` monta las texturas; `cuello.py` genera la piel repetible de los cuellos; `tools/hidra.mjs` saca capturas de cerca. La hidra de veneno usa las mismas mallas con otra paleta en el sombreador; `tools/veneno.mjs` saca sus capturas.
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.

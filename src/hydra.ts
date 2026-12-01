@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Flames, Glows, Particles, emberMaterial } from './fx';
-import { HYDRA_INTERVAL, Hydra, hydraHead } from './sim';
+import { HYDRA_INTERVAL, Hydra, VENOM_INTERVAL, hydraHead } from './sim';
 
 const RINGS = 24, SIDES = 12, RV = SIDES + 1, MAX_NECKS = 12;
 const R = Math.random;
@@ -29,18 +29,22 @@ function skinMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.T
   return new THREE.ShaderMaterial({
     side: instanced ? THREE.FrontSide : THREE.DoubleSide,
     uniforms: { uTime: { value: 0 }, tColor: { value: color }, tNormal: { value: normal }, tMask: { value: mask } },
-    vertexShader: instanced ? /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
-      void main(){ vUv=uv; vHeat=instanceColor.r-1.;
+    vertexShader: instanced ? /* glsl */ `varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat; varying float vVenom;
+      void main(){ vUv=uv; vHeat=instanceColor.r-1.; vVenom=1.-instanceColor.b;
         vec4 w=modelMatrix*instanceMatrix*vec4(position,1.); vW=w.xyz;
         vN=normalize(mat3(modelMatrix)*mat3(instanceMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`
-      : /* glsl */ `attribute float aHeat; varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
-      void main(){ vUv=vec2(uv.x*3.2, uv.y); vHeat=aHeat-.28;
+      : /* glsl */ `attribute float aHeat; attribute float aVenom; varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat; varying float vVenom;
+      void main(){ vUv=vec2(uv.x*3.2, uv.y); vHeat=aHeat-.28; vVenom=aVenom;
         vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz;
         vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: /* glsl */ `uniform float uTime; uniform sampler2D tColor, tNormal, tMask;
-      varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vHeat; varying float vVenom;
       void main(){
-        vec3 base=texture2D(tColor,vUv).rgb; vec3 mk=texture2D(tMask,vUv).rgb; vec3 tn=texture2D(tNormal,vUv).xyz*2.-1.;
+        vec3 base=texture2D(tColor,vUv).rgb;
+        bool ven=vVenom>.5;
+        // hidra de veneno: escamas verde musgo oscuro y todo lo incandescente pasa a verde ácido
+        if(ven) base=vec3(dot(base,vec3(.3,.5,.2)))*vec3(.42,.78,.46)+vec3(.006,.01,.012);
+        vec3 HOTC=ven?vec3(.16,.55,.06):vec3(1.,.36,.08), RIMC=ven?vec3(.18,.6,.1):vec3(1.,.34,.06); vec3 mk=texture2D(tMask,vUv).rgb; vec3 tn=texture2D(tNormal,vUv).xyz*2.-1.;
         // normal del mapa sin tangentes: base a partir de las derivadas en pantalla
         vec3 Ng=normalize(vN); if(!gl_FrontFacing) Ng=-Ng; vec3 q0=dFdx(vW), q1=dFdy(vW); vec2 s0=dFdx(vUv), s1=dFdy(vUv);
         vec3 q1p=cross(q1,Ng), q0p=cross(Ng,q0); vec3 T=q1p*s0.x+q0p*s1.x, B=q1p*s0.y+q0p*s1.y;
@@ -51,17 +55,17 @@ function skinMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.T
         vec3 L1=normalize(vec3(-.35,.8,.5));                       // luna
         vec3 lit=vec3(.15,.16,.22)*(.5+.5*N.y)                     // cielo
           + vec3(.4,.45,.62)*max(dot(N,L1),0.)
-          + vec3(1.,.36,.08)*max(-N.y*.8+.25,0.)*(.9+heat)         // resplandor de la lava de abajo
-          + vec3(1.,.5,.15)*max(dot(N,V),0.)*.18*heat;
+          + HOTC*max(-N.y*.8+.25,0.)*(.9+heat)                       // resplandor de la lava (o del veneno) de abajo
+          + HOTC*max(dot(N,V),0.)*.18*heat;
         vec3 col=base*lit*(.3+.7*mk.r)*(vHeat<-.1?1.05:1.5);
         vec3 H=normalize(L1+V); col+=vec3(.5,.55,.7)*pow(max(dot(N,H),0.),28.)*.22*mk.r;        // brillo de roca húmeda
-        col+=vec3(1.,.34,.06)*pow(1.-max(dot(N,V),0.),3.)*(.22+.35*heat)*mk.r;                 // contraluz cálido
+        col+=RIMC*pow(1.-max(dot(N,V),0.),3.)*(.22+.35*heat)*mk.r;                 // contraluz
         float fl=.75+.25*sin(uTime*5.+vUv.x*40.+vUv.y*31.);
-        vec3 lava=mix(vec3(1.,.2,.02),vec3(1.,.72,.2),clamp(mk.g*.6+heat*.5,0.,1.));
-        col+=lava*mk.g*fl*(1.3+2.4*heat);                                                    // surcos entre escamas
+        vec3 lava=ven?mix(vec3(.12,.7,.03),vec3(.65,1.,.25),clamp(mk.g*.6+heat*.5,0.,1.)):mix(vec3(1.,.2,.02),vec3(1.,.72,.2),clamp(mk.g*.6+heat*.5,0.,1.));
+        col+=lava*mk.g*fl*(1.3+2.4*heat)*(ven?.42:1.);  // el verde se ve mucho más claro que el rojo: menos intensidad                                                    // surcos entre escamas
         float eye=step(.75,mk.b), mouth=step(.25,mk.b)*(1.-eye);
-        col+=eye*vec3(2.6,1.7,.35)*(1.+heat);
-        col+=mouth*vec3(1.,.3,.04)*(.35+2.4*heat)*fl;
+        col+=eye*(ven?vec3(2.2,2.6,.3):vec3(2.6,1.7,.35))*(1.+heat);
+        col+=mouth*(ven?vec3(.3,1.,.08):vec3(1.,.3,.04))*(.35+2.4*heat)*fl;
         gl_FragColor=vec4(col,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -73,7 +77,7 @@ function skinMaterial(color: THREE.Texture, normal: THREE.Texture, mask: THREE.T
 export class HydraView {
   readonly group = new THREE.Group();
   private geo = new THREE.BufferGeometry();
-  private pos: Float32Array; private nor: Float32Array; private heat: Float32Array;
+  private pos: Float32Array; private nor: Float32Array; private heat: Float32Array; private venom: Float32Array;
   private neckMat: THREE.ShaderMaterial | null = null;
   private necks!: THREE.Mesh;
   private headMat: THREE.ShaderMaterial | null = null;
@@ -85,7 +89,7 @@ export class HydraView {
 
   constructor() {
     const nv = MAX_NECKS * RINGS * RV;
-    this.pos = new Float32Array(nv * 3); this.nor = new Float32Array(nv * 3); this.heat = new Float32Array(nv);
+    this.pos = new Float32Array(nv * 3); this.nor = new Float32Array(nv * 3); this.heat = new Float32Array(nv); this.venom = new Float32Array(nv);
     const uv = new Float32Array(nv * 2);
     const idx: number[] = [];
     for (let n = 0; n < MAX_NECKS; n++) {
@@ -102,6 +106,7 @@ export class HydraView {
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('aHeat', new THREE.BufferAttribute(this.heat, 1).setUsage(THREE.DynamicDrawUsage));
+    this.geo.setAttribute('aVenom', new THREE.BufferAttribute(this.venom, 1).setUsage(THREE.DynamicDrawUsage));
     this.geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.geo.setIndex(idx);
     const necks = this.necks = new THREE.Mesh(this.geo, new THREE.MeshBasicMaterial({ color: 0x140806 }));
@@ -142,6 +147,7 @@ export class HydraView {
 
   /** Devuelve las hidras recién aparecidas para que la vista haga la erupción. */
   update(hydras: Hydra[], t: number, fx: { P: Particles; G: Glows; F: Flames }): Hydra[] {
+    // paleta por hidra: fuego (naranja) o veneno (verde)
     const fresh: Hydra[] = [];
     const ids = new Set(hydras.map((h) => h.id));
     for (const id of this.known) if (!ids.has(id)) this.known.delete(id);
@@ -156,7 +162,7 @@ export class HydraView {
       for (let k = 0; k < 3 && neck < MAX_NECKS; k++, neck++) {
         const cd = h.cds[k];
         const charge = active && h.hasTarget ? Math.max(0, Math.min(1, 1 - cd / 0.5)) : 0;
-        const since = HYDRA_INTERVAL - cd;
+        const V = h.venom, since = (V ? VENOM_INTERVAL : HYDRA_INTERVAL) - cd;
         const lunge = h.shots > 0 && since >= 0 && since < 0.28 ? 1 - since / 0.28 : 0;
         const a0 = h.aims[k], side = k - 1;
         const a = a0 + side * 0.22; // las laterales miran algo hacia fuera
@@ -203,7 +209,7 @@ export class HydraView {
             const o = (base + i * RV + j) * 3;
             this.pos[o] = cx + ox * rad; this.pos[o + 1] = cy + oy * rad; this.pos[o + 2] = cz + oz * rad;
             this.nor[o] = ox; this.nor[o + 1] = oy; this.nor[o + 2] = oz;
-            this.heat[base + i * RV + j] = bulge;
+            this.heat[base + i * RV + j] = bulge; this.venom[base + i * RV + j] = V ? 1 : 0;
           }
           // púas dorsales
           if (i > 1 && i < RINGS - 1 && rise > 0.3) {
@@ -212,10 +218,12 @@ export class HydraView {
             const sc = (0.75 + 0.5 * Math.sin(u * Math.PI)) * rise * (1 + bulge * 0.5);
             this.m.makeBasis(this.bx, this.by, this.bz).scale(this.s.set(sc, sc * 1.25, sc)).setPosition(cx + nx * rad * 0.8, cy + ny * rad * 0.8, cz + nz * rad * 0.8);
             this.spikes.setMatrixAt(spike, this.m);
-            this.spikes.setColorAt(spike, this.c.setScalar(1 + bulge * 1.5));
+            if (V) this.spikes.setColorAt(spike, this.c.setRGB(0.55 * (1 + bulge), 1.1 * (1 + bulge * 1.5), 0.5 * (1 + bulge)));
+            else this.spikes.setColorAt(spike, this.c.setScalar(1 + bulge * 1.5));
             spike++;
-            if (i % 5 === 3) fx.F.add(cx + nx * rad, cz + nz * rad, 0.6 * rise, (0.7 + bulge) * rise, 0.3, h.id + k * 3 + i, cy + ny * rad);
-            if (R() < 0.03) fx.P.emit(cx, cy, cz, rr(-0.4, 0.4), rr(0.5, 1.6), rr(-0.4, 0.4), rr(0.3, 0.6), rr(0.6, 1.1), 0);
+            if (i % 5 === 3) fx.F.add(cx + nx * rad, cz + nz * rad, 0.6 * rise, (0.7 + bulge) * rise, V ? 0.22 : 0.3, h.id + k * 3 + i, cy + ny * rad, V);
+            if (R() < 0.03) fx.P.emit(cx, cy, cz, rr(-0.4, 0.4), V ? rr(0.2, 0.8) : rr(0.5, 1.6), rr(-0.4, 0.4), rr(0.3, 0.6) * (V ? 2 : 1), rr(0.6, 1.1), V ? 2 : 0);
+            if (V && R() < 0.02) fx.P.emit(cx + nx * rad, cy + ny * rad - 0.1, cz + nz * rad, 0, -0.5, 0, 0.8, 0.12, 3); // goteo
           }
         }
         // cabeza y mandíbula sobre el último marco
@@ -225,29 +233,35 @@ export class HydraView {
         this.by.crossVectors(this.bz, this.bx);
         this.m.makeBasis(this.bx, this.by, this.bz).scale(this.s.setScalar(hs)).setPosition(cx, cy, cz);
         this.heads.setMatrixAt(neck, this.m);
-        this.heads.setColorAt(neck, this.c.setScalar(1 + charge * 0.9 + lunge * 0.6));
+        const hv = 1 + charge * 0.9 + lunge * 0.6;
+        this.heads.setColorAt(neck, this.c.setRGB(hv, hv, V ? 0 : 1));
         const open = 0.1 + 0.07 * Math.sin(ph * 1.7) + 0.8 * Math.max(charge * charge, lunge);
         this.m2.makeRotationX(open).setPosition(0, -0.1, 0.2);
         this.m.multiply(this.m2);
         this.jaws.setMatrixAt(neck, this.m);
-        this.jaws.setColorAt(neck, this.c.setScalar(1 + charge * 1.2 + lunge * 0.8));
-        // fuego en la boca
+        const jv = 1 + charge * 1.2 + lunge * 0.8;
+        this.jaws.setColorAt(neck, this.c.setRGB(jv, jv, V ? 0 : 1));
+        // fuego (o veneno) en la boca
         const mx = cx + this.bz.x * 1.0 * hs, my = cy + this.bz.y * 1.0 * hs - 0.12, mz = cz + this.bz.z * 1.0 * hs;
-        fx.G.add(mx, my, mz, 0.9 + charge * 2.2 + lunge * 2.6, 1, 0.5, 0.12, (0.12 + charge * 0.5 + lunge * 0.5) * rise);
+        const pk = V ? 2 : 0, sk = V ? 3 : 0; // tipos de partícula: llama/vapor y chispa/gota
+        if (V) fx.G.add(mx, my, mz, 0.9 + charge * 2.2 + lunge * 2.6, 0.35, 1, 0.12, (0.12 + charge * 0.5 + lunge * 0.5) * rise);
+        else fx.G.add(mx, my, mz, 0.9 + charge * 2.2 + lunge * 2.6, 1, 0.5, 0.12, (0.12 + charge * 0.5 + lunge * 0.5) * rise);
         if (charge > 0.15) for (let n = 0; n < 2; n++) {
           const a2 = R() * 6.28, d = rr(0.3, 0.7);
-          fx.P.emit(mx + Math.cos(a2) * d, my + rr(-0.3, 0.3), mz + Math.sin(a2) * d, -Math.cos(a2) * d * 4, rr(-0.5, 0.5), -Math.sin(a2) * d * 4, 0.16, rr(0.4, 0.9), 0);
+          fx.P.emit(mx + Math.cos(a2) * d, my + rr(-0.3, 0.3), mz + Math.sin(a2) * d, -Math.cos(a2) * d * 4, rr(-0.5, 0.5), -Math.sin(a2) * d * 4, V ? 0.3 : 0.16, rr(0.4, 0.9), pk);
         }
+        if (V && charge > 0.3 && R() < 0.4) fx.P.emit(mx, my - 0.15, mz, rr(-0.3, 0.3), -1, rr(-0.3, 0.3), 0.7, rr(0.1, 0.18), 3); // babea veneno
         if (lunge > 0.55) for (let n = 0; n < 5; n++) {
-          fx.P.emit(mx, my, mz, this.bz.x * rr(4, 11) + rr(-1.5, 1.5), this.bz.y * rr(2, 6) + rr(-1, 1.5), this.bz.z * rr(4, 11) + rr(-1.5, 1.5), rr(0.15, 0.4), rr(0.8, 1.7), 0);
+          fx.P.emit(mx, my, mz, this.bz.x * rr(4, 11) + rr(-1.5, 1.5), this.bz.y * rr(2, 6) + rr(-1, 1.5), this.bz.z * rr(4, 11) + rr(-1.5, 1.5), rr(0.15, 0.4), V ? rr(0.15, 0.3) : rr(0.8, 1.7), V ? sk : 0);
         }
-        if (R() < 0.25) fx.P.emit(mx, my, mz, this.bz.x * rr(0.5, 2), rr(0.4, 1.4), this.bz.z * rr(0.5, 2), rr(0.2, 0.45), rr(0.5, 0.9), 0);
+        if (R() < 0.25) fx.P.emit(mx, my, mz, this.bz.x * rr(0.5, 2), rr(0.4, 1.4), this.bz.z * rr(0.5, 2), rr(0.2, 0.45) * (V ? 2 : 1), rr(0.5, 0.9), pk);
       }
     }
     this.geo.setDrawRange(0, neck * (RINGS - 1) * SIDES * 6);
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.normal.needsUpdate = true;
     this.geo.attributes.aHeat.needsUpdate = true;
+    this.geo.attributes.aVenom.needsUpdate = true;
     for (const [im, n] of [[this.heads, neck], [this.jaws, neck], [this.spikes, spike]] as [THREE.InstancedMesh, number][]) {
       im.count = n; im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
