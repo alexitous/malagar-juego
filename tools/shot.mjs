@@ -124,6 +124,27 @@ await ev(page, () => { lab.zoom(0.5, 4.5, -1.5); lab.step(1 / 60, 1); });
 await shot(page, '4e_veneno_cerca');
 await ev(page, () => lab.zoom(1));
 
+// 4f. botín: un bruto muere y suelta algo; al pasar por encima se recoge; la ventana de equipo se abre
+s = await ev(page, () => {
+  lab.reset(1, false); lab.place(0, 0);
+  const id = lab.drop(3, 0, 3, 'weapon', 'split');
+  lab.step(1 / 60, 50);
+  const before = lab.state().drops.length;
+  lab.move(3, 0); lab.step(1 / 60, 60);
+  const st = lab.state();
+  lab.inventory(true); const shown = document.getElementById('inv').style.display; const tiles = document.querySelectorAll('#invGear .tile canvas').length; lab.inventory(false);
+  return { before, after: st.drops.length, gear: st.gear.weapon, power: st.stats.power, shown, tiles, id };
+});
+check('botín: cae, se recoge y se equipa', s.before === 1 && s.after === 0 && s.gear?.power === 'split' && s.power > 0 && s.shown === 'flex' && s.tiles === 1,
+  `suelo ${s.before}→${s.after}, arma=${s.gear?.name}, +${s.power}% daño, ventana=${s.shown}`);
+s = await ev(page, () => {
+  lab.reset(2, false); lab.place(0, 0);
+  for (let i = 0; i < 12; i++) lab.drop(-6 + i, 4 + (i % 3), i % 4);
+  lab.step(1 / 60, 40); return lab.state();
+});
+check('botín: presupuesto de dibujo con 12 objetos en el suelo', s.calls < 40, `calls=${s.calls}`);
+await ev(page, () => lab.lookAt());
+
 // 5. meteoritos
 s = await ev(page, () => {
   lab.reset(1, false); for (let i = 0; i < 5; i++) lab.spawn(0, -6 + i, -4 + (i % 2) * 2, 500);

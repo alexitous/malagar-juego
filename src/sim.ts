@@ -15,6 +15,8 @@ import calle from './calle.json';
 /** Zona jugable de la calle: |x| <= STREET.x y |z| <= STREET.z (la calle corre a lo largo de x). */
 export const STREET: { x: number; z: number } = calle.bounds;
 
+import { Item, Slot, SLOTS, Stats, emptyStats, makeItem, rollRarity, sumStats } from './loot';
+
 export interface SpellDef { id: string; name: string; mana: number; cd: number; range: number }
 export const SPELLS: SpellDef[] = [
   { id: 'fireball', name: 'Bola de fuego', mana: 6, cd: 0.45, range: 22 },
@@ -52,10 +54,14 @@ export interface Enemy {
 }
 /** Segundos que el cadáver sigue en escena (animación de muerte). */
 export const DEATH_TIME = 2.6;
-export type ProjKind = 'fireball' | 'hydrabolt' | 'venombolt' | 'meteor';
+export type ProjKind = 'fireball' | 'hydrabolt' | 'venombolt' | 'meteor' | 'nova';
 export interface Projectile {
   id: number; kind: ProjKind; sx: number; sy: number; sz: number; tx: number; tz: number;
   t: number; dur: number; arc: number; r: number; dmg: number; x: number; y: number; z: number;
+  /** Generación: 0 el original; >0 los que nacen de él (fragmentos, rebotes). */
+  gen?: number;
+  /** Cometa gigante (poder legendario). */
+  big?: boolean;
 }
 export type ZoneKind = 'crater' | 'trail' | 'meteor' | 'poison';
 export interface Zone {
@@ -69,6 +75,8 @@ export interface Wall {
 export interface Tornado {
   id: number; ox: number; oz: number; dx: number; dz: number; s: number; lat: number;
   t: number; life: number; x: number; z: number;
+  /** 1 o -1: lado hacia el que empieza el zigzag. */
+  mir?: number;
 }
 export interface Hydra {
   id: number; x: number; z: number; yaw: number; t: number; life: number; cds: number[]; aims: number[]; shots: number;
@@ -86,13 +94,22 @@ export function hydraHead(h: Hydra, k: number): { x: number; y: number; z: numbe
     z: h.z + Math.cos(a) * (k === 1 ? 1.7 : 1.2) - Math.sin(a) * side,
   };
 }
-export interface Storm { id: number; x: number; z: number; r: number; t: number; dur: number; spawned: number }
+export interface Storm { id: number; x: number; z: number; r: number; t: number; dur: number; spawned: number; comet?: boolean }
+/** Objeto tirado en el suelo. */
+export interface Drop { id: number; x: number; z: number; t: number; item: Item }
+/** Plazas de la mochila. */
+export const BAG_SIZE = 20;
+/** Distancia a la que se recoge un objeto al pasar. */
+export const PICKUP_R = 1.4;
 
 export type SimEvent =
   | { type: 'explosion'; x: number; z: number; r: number; kind: ProjKind }
   | { type: 'cast'; spell: number }
   | { type: 'death'; x: number; z: number; kind: number }
-  | { type: 'playerHit' };
+  | { type: 'playerHit' }
+  | { type: 'drop'; x: number; z: number; rarity: number }
+  | { type: 'pickup'; item: Item; equipped: boolean }
+  | { type: 'bagFull' };
 
 // Onda triangular con signo: 0 en p=0, +1 en p=0.25, -1 en p=0.75 (periodo 1).
 export function tri(p: number): number {
@@ -131,6 +148,11 @@ export class Sim {
   hydras: Hydra[] = [];
   storms: Storm[] = [];
   events: SimEvent[] = [];
+  drops: Drop[] = [];
+  bag: Item[] = [];
+  gear: Record<Slot, Item | null> = { weapon: null, head: null, chest: null, hands: null, feet: null };
+  stats: Stats = emptyStats();
+  private bagFullT = 0;
 
   constructor(public seed = 1) {
     this.rnd = mulberry32(seed);
@@ -155,22 +177,79 @@ export class Sim {
     return e;
   }
 
+  /** Poder legendario del arma puesta. */
+  has(power: string): boolean { return this.gear.weapon?.power === power; }
+
   damage(e: Enemy, dmg: number, flash = true): void {
     if (e.dead) return;
-    e.hp -= dmg;
+    e.hp -= dmg * (1 + this.stats.power / 100);
     if (flash) e.flash = 0.15;
     if (e.hp <= 0) {
       e.dead = true;
       e.deathT = 0;
       this.kills++;
       this.events.push({ type: 'death', x: e.x, z: e.z, kind: e.kind });
+      if (this.rnd() < (e.kind === 1 ? 0.7 : 0.2)) this.dropItem(e.x, e.z, rollRarity(this.rnd, e.kind === 1));
     }
+  }
+
+  /** Deja un objeto en el suelo (nivel según el tiempo de partida). */
+  dropItem(x: number, z: number, rarity: 0 | 1 | 2 | 3, item?: Item): Drop {
+    const it = item ?? makeItem(this.rnd, 1 + Math.floor(this.time / 45), rarity);
+    const d = { id: this.nextId++, x, z, t: 0, item: it };
+    this.drops.push(d);
+    if (this.drops.length > 40) this.drops.shift();
+    this.events.push({ type: 'drop', x, z, rarity: it.rarity });
+    return d;
+  }
+
+  /** Recalcula vida, maná y demás a partir del equipo puesto. */
+  private applyGear(): void {
+    const p = this.player, hpF = p.hp / p.maxHp, mF = p.mana / p.maxMana;
+    this.stats = sumStats(SLOTS.map((k) => this.gear[k]));
+    p.maxHp = 100 + this.stats.life; p.maxMana = 100 + this.stats.mana;
+    if (!p.dead) p.hp = p.maxHp * hpF;
+    p.mana = p.maxMana * mF;
+  }
+
+  /** Se pone un objeto de la mochila; lo que llevaba en ese hueco vuelve a la mochila. */
+  equip(id: number): boolean {
+    const i = this.bag.findIndex((it) => it.id === id);
+    if (i < 0) return false;
+    const it = this.bag[i], old = this.gear[it.slot];
+    this.bag.splice(i, 1);
+    if (old) this.bag.splice(i, 0, old);
+    this.gear[it.slot] = it;
+    this.applyGear();
+    return true;
+  }
+  unequip(slot: Slot): boolean {
+    const it = this.gear[slot];
+    if (!it || this.bag.length >= BAG_SIZE) return false;
+    this.gear[slot] = null; this.bag.push(it);
+    this.applyGear();
+    return true;
+  }
+  /** Tira un objeto de la mochila (desaparece). */
+  discard(id: number): boolean {
+    const i = this.bag.findIndex((it) => it.id === id);
+    if (i < 0) return false;
+    this.bag.splice(i, 1);
+    return true;
+  }
+  /** Pasa el equipo y la mochila de otra partida (al volver a empezar se conserva). */
+  inherit(o: Sim): void {
+    this.bag = o.bag; this.gear = o.gear; this.applyGear();
+    this.player.hp = this.player.maxHp; this.player.mana = this.player.maxMana;
   }
 
   explode(x: number, z: number, r: number, dmg: number, kind: ProjKind): void {
     for (const e of this.enemies) {
       const d = Math.hypot(e.x - x, e.z - z) - e.radius;
-      if (d < r) this.damage(e, dmg * (1 - 0.5 * Math.max(0, d) / r));
+      if (d < r) {
+        this.damage(e, dmg * (1 - 0.5 * Math.max(0, d) / r));
+        if (kind !== 'venombolt' && this.has('toxic')) e.poison = Math.max(e.poison, POISON_TIME);
+      }
     }
     this.events.push({ type: 'explosion', x, z, r, kind });
   }
@@ -192,11 +271,12 @@ export class Sim {
     const reach = def.range > 0 ? Math.min(dist, def.range) : dist;
     const px = p.x + dx * reach, pz = p.z + dz * reach;
     p.mana -= def.mana;
-    this.cds[i] = def.cd;
+    this.cds[i] = def.cd * (1 - this.stats.haste / 100);
     p.yaw = Math.atan2(dx, dz);
     p.castT = p.castDur;
     p.target = null;
     this.events.push({ type: 'cast', spell: i });
+    if (this.has('nova')) this.explode(p.x, p.z, 4, 26, 'nova');
     switch (def.id) {
       case 'fireball': {
         const sx = p.x + dx * 0.8, sz = p.z + dz * 0.8;
@@ -210,13 +290,13 @@ export class Sim {
       case 'wall':
         this.walls.push({
           id: this.nextId++, x: p.x + dx * 1.5, z: p.z + dz * 1.5, dx, dz, dist: 0, maxDist: 16,
-          halfW: 3.2, speed: 7, nextTrail: 0,
+          halfW: this.has('twin') ? 6.4 : 3.2, speed: 7, nextTrail: 0,
         });
         break;
       case 'tornado':
-        this.tornados.push({
+        for (const mir of this.has('twin') ? [1, -1] : [1]) this.tornados.push({
           id: this.nextId++, ox: p.x + dx * 1.5, oz: p.z + dz * 1.5, dx, dz, s: 0, lat: 0, t: 0, life: 6.5,
-          x: p.x + dx * 1.5, z: p.z + dz * 1.5,
+          x: p.x + dx * 1.5, z: p.z + dz * 1.5, mir,
         });
         break;
       case 'hydra':
@@ -227,7 +307,7 @@ export class Sim {
         });
         break;
       case 'meteors':
-        this.storms.push({ id: this.nextId++, x: px, z: pz, r: METEOR_RADIUS, t: 0, dur: 4, spawned: 0 });
+        this.storms.push({ id: this.nextId++, x: px, z: pz, r: METEOR_RADIUS, t: 0, dur: 4, spawned: 0, comet: this.has('comet') });
         break;
     }
     return true;
@@ -258,7 +338,7 @@ export class Sim {
     p.moving = false;
     p.hurt = Math.max(0, p.hurt - dt);
     if (!p.dead) {
-      p.mana = Math.min(p.maxMana, p.mana + 6 * dt);
+      p.mana = Math.min(p.maxMana, p.mana + (6 + this.stats.regen) * dt);
       p.hp = Math.min(p.maxHp, p.hp + 1 * dt);
       p.castT = Math.max(0, p.castT - dt);
       let vx = 0, vz = 0;
@@ -273,7 +353,7 @@ export class Sim {
       }
       const sp = Math.hypot(vx, vz);
       if (sp > 0.01 && p.castT <= 0) {
-        const speed = 5.5;
+        const speed = 5.5 * (1 + this.stats.speed / 100);
         p.x += vx * speed * dt; p.z += vz * speed * dt;
         p.moving = true;
         p.walk += sp * speed * dt;
@@ -283,6 +363,23 @@ export class Sim {
         this.collide(p, 0.5);
       }
     }
+
+    // --- botín: se recoge al pasar por encima ---
+    this.bagFullT = Math.max(0, this.bagFullT - dt);
+    for (const d of this.drops) d.t += dt;
+    if (!p.dead) this.drops = this.drops.filter((d) => {
+      if (d.t < 0.6 || Math.hypot(d.x - p.x, d.z - p.z) > PICKUP_R) return true;
+      if (this.bag.length >= BAG_SIZE) {
+        if (this.bagFullT <= 0) { this.events.push({ type: 'bagFull' }); this.bagFullT = 3; }
+        return true;
+      }
+      // si el hueco está vacío se lo pone directamente
+      const free = !this.gear[d.item.slot];
+      this.bag.push(d.item);
+      if (free) this.equip(d.item.id);
+      this.events.push({ type: 'pickup', item: d.item, equipped: free });
+      return false;
+    });
 
     // --- aparición de enemigos ---
     if (this.autoSpawn && !p.dead) {
@@ -324,7 +421,7 @@ export class Sim {
         e.atkT -= dt;
         if (e.atkT <= 0) {
           e.atkT = 1.0;
-          p.hp -= e.dmg; p.hurt = 0.25;
+          p.hp -= e.dmg * (1 - this.stats.armor / 100); p.hurt = 0.25;
           this.events.push({ type: 'playerHit' });
           if (p.hp <= 0) { p.hp = 0; p.dead = true; p.target = null; }
         }
@@ -357,7 +454,10 @@ export class Sim {
         if (e.dead) continue;
         const rx = e.x - w.x, rz = e.z - w.z;
         const along = rx * w.dx + rz * w.dz, lat = rx * px + rz * pz;
-        if (Math.abs(along) < 0.9 + e.radius && Math.abs(lat) < w.halfW + e.radius) this.damage(e, 70 * dt, false);
+        if (Math.abs(along) < 0.9 + e.radius && Math.abs(lat) < w.halfW + e.radius) {
+          this.damage(e, 70 * dt, false);
+          if (this.has('toxic')) e.poison = Math.max(e.poison, POISON_TIME);
+        }
       }
       while (w.dist >= w.nextTrail) {
         const back = w.dist - w.nextTrail;
@@ -372,14 +472,17 @@ export class Sim {
     for (const t of this.tornados) {
       t.t += dt;
       t.s += 5.5 * dt;
-      t.lat = 3.2 * tri(t.s / 9);
+      t.lat = 3.2 * tri(t.s / 9) * (t.mir ?? 1);
       t.x = t.ox + t.dx * t.s - t.dz * t.lat;
       t.z = t.oz + t.dz * t.s + t.dx * t.lat;
       for (const e of this.enemies) {
         if (e.dead) continue;
         const dx = t.x - e.x, dz = t.z - e.z;
         const d = Math.hypot(dx, dz);
-        if (d < 2.4 + e.radius) this.damage(e, 55 * dt, false);
+        if (d < 2.4 + e.radius) {
+          this.damage(e, 55 * dt, false);
+          if (this.has('toxic')) e.poison = Math.max(e.poison, POISON_TIME);
+        }
         else if (d < 5.5) { e.x += (dx / d) * 2.2 * dt; e.z += (dz / d) * 2.2 * dt; }
       }
     }
@@ -438,10 +541,18 @@ export class Sim {
           r: 2.6, dmg: 48, x: tx + 7, y: 26, z: tz - 5,
         });
       }
+      if (s.comet && s.spawned === METEOR_COUNT && s.t >= s.dur * 0.95) {
+        s.comet = false;
+        this.projectiles.push({
+          id: this.nextId++, kind: 'meteor', sx: s.x + 12, sy: 40, sz: s.z - 9, tx: s.x, tz: s.z, t: 0, dur: 1.3, arc: 0,
+          r: 6, dmg: 170, x: s.x + 12, y: 40, z: s.z - 9, big: true,
+        });
+      }
     }
-    this.storms = this.storms.filter((s) => s.t < s.dur + 1);
+    this.storms = this.storms.filter((s) => s.t < s.dur + 1.6);
 
     // --- proyectiles ---
+    const born: Projectile[] = [];
     for (const q of this.projectiles) {
       q.t += dt;
       const u = Math.min(1, q.t / q.dur);
@@ -450,15 +561,35 @@ export class Sim {
       q.y = q.sy * (1 - u) + q.arc * 4 * u * (1 - u);
       if (u >= 1) {
         this.explode(q.tx, q.tz, q.r, q.dmg, q.kind);
-        if (q.kind === 'fireball') this.addZone('crater', q.tx, q.tz, q.tx, q.tz, 2.6, 7, 12);
-        else if (q.kind === 'meteor') this.addZone('meteor', q.tx, q.tz, q.tx, q.tz, 1.7, 3.5, 10);
+        const gen = q.gen ?? 0;
+        if (q.kind === 'fireball') {
+          this.addZone('crater', q.tx, q.tz, q.tx, q.tz, gen ? 1.6 : 2.6, gen ? 4 : 7, 12);
+          if (!gen && this.has('split')) {
+            // se parte en tres fragmentos que salen en abanico desde el impacto
+            const a0 = this.rnd() * Math.PI * 2;
+            for (let k = 0; k < 3; k++) {
+              const a = a0 + (k * Math.PI * 2) / 3, tx = q.tx + Math.sin(a) * 4.5, tz = q.tz + Math.cos(a) * 4.5;
+              born.push({ id: this.nextId++, kind: 'fireball', sx: q.tx, sy: 0.6, sz: q.tz, tx, tz, t: 0, dur: 0.42, arc: 1.6, r: 2, dmg: 22, x: q.tx, y: 0.6, z: q.tz, gen: 1 });
+            }
+          }
+        } else if (q.kind === 'meteor') this.addZone('meteor', q.tx, q.tz, q.tx, q.tz, q.big ? 4.5 : 1.7, q.big ? 6 : 3.5, q.big ? 16 : 10);
+        if ((q.kind === 'hydrabolt' || q.kind === 'venombolt') && gen < 2 && this.has('chain')) {
+          // rebota al enemigo vivo más cercano que no estaba en la explosión
+          let best: Enemy | null = null, bd = 9;
+          for (const e of this.enemies) {
+            if (e.dead) continue;
+            const d = Math.hypot(e.x - q.tx, e.z - q.tz);
+            if (d > q.r + e.radius && d < bd) { bd = d; best = e; }
+          }
+          if (best) born.push({ ...q, id: this.nextId++, sx: q.tx, sy: 0.9, sz: q.tz, tx: best.x, tz: best.z, t: 0, dur: Math.max(0.15, bd / 18), arc: 0.9, x: q.tx, y: 0.9, z: q.tz, gen: gen + 1 });
+        }
         else if (q.kind === 'venombolt') {
           for (const e of this.enemies) if (!e.dead && Math.hypot(e.x - q.tx, e.z - q.tz) < q.r + e.radius) e.poison = POISON_TIME;
           this.addZone('poison', q.tx, q.tz, q.tx, q.tz, 1.5, 6, 6);
         }
       }
     }
-    this.projectiles = this.projectiles.filter((q) => q.t < q.dur);
+    this.projectiles = this.projectiles.filter((q) => q.t < q.dur).concat(born);
 
     // --- zonas ardiendo ---
     for (const z of this.zones) {

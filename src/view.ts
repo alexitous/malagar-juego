@@ -5,6 +5,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, skyDome, tornadoMaterial } from './fx';
 import { HydraView } from './hydra';
 import { Crowd, Pose } from './crowd';
+import { LootView } from './lootview';
+import { RARITY_COLOR } from './loot';
 import { DEATH_TIME, METEOR_COUNT, SPELLS, STREET, Sim, SimEvent } from './sim';
 import calle from './calle.json';
 
@@ -119,6 +121,12 @@ export class View {
   private gest: { g: Gesture; t: number; venom: boolean } | null = null;
   private hand = new THREE.Vector3();
   private gw = 0;
+  private loot = new LootView();
+  /** Materiales de la espada (se tiñen según la rareza del arma equipada). */
+  private swordMats: THREE.MeshStandardMaterial[] = [];
+  private swordTip = new THREE.Object3D();
+  private weaponId = -1;
+  private swordBase: THREE.Color[] = [];
   private rootY = 0;
   private enemyMesh: THREE.InstancedMesh[] = [];
   /** Enemigos con el modelo animado (null hasta que carga croc.glb: mientras tanto, las figuras simples). */
@@ -182,7 +190,7 @@ export class View {
     rg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(rg.attributes.position.count * 3).fill(0).map((_, i) => [0.17, 0.1, 0.08][i % 3]), 3));
     this.rocks = new THREE.InstancedMesh(rg, emberMaterial(true), 32);
     this.rocks.frustumCulled = false; this.rocks.count = 0; this.rocks.setColorAt(0, this.col.setScalar(1));
-    this.scene.add(this.hpBars, this.orbs, this.rocks);
+    this.scene.add(this.hpBars, this.orbs, this.rocks, this.loot.group);
 
     for (let i = 0; i < 4; i++) {
       const g = new THREE.Group();
@@ -270,10 +278,14 @@ export class View {
       const s = sword.scene;
       s.quaternion.setFromUnitVectors(this.Y, dir).multiply(new THREE.Quaternion().setFromAxisAngle(this.Y, Math.PI / 2));
       s.position.copy(hp).addScaledVector(dir, -0.2);
-      s.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) (m.material as THREE.MeshStandardMaterial).emissiveIntensity = 4; });
+      s.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { const mt = m.material as THREE.MeshStandardMaterial; mt.emissiveIntensity = 4; this.swordMats.push(mt); } });
+      this.swordBase = this.swordMats.map((m) => m.emissive.clone());
+      // punto a media hoja para las chispas del arma legendaria
+      const bb = new THREE.Box3().setFromObject(s); this.swordTip.position.copy(bb.getCenter(new THREE.Vector3())).addScaledVector(dir, 0.35);
+      this.model.add(this.swordTip);
       this.model.add(s);
       this.model.updateMatrixWorld(true);
-      hand.attach(s);
+      hand.attach(s); hand.attach(this.swordTip);
     }
   }
 
@@ -383,6 +395,14 @@ export class View {
         }
         this.flashes.push({ x: ev.x, y: 1.2, z: ev.z, t: 0, dur: 0.35, power: 60, venom: true });
         this.shocks.push({ x: ev.x, z: ev.z, r: ev.r * 0.8, t: 0, dur: 0.3 });
+      } else if (ev.type === 'explosion' && ev.kind === 'nova') {
+        // onda de fuego a ras de suelo alrededor de Malagar
+        for (let i = 0; i < 60; i++) {
+          const a = (i / 60) * Math.PI * 2 + rr(-0.05, 0.05), sp = rr(7, 10);
+          P.emit(ev.x + Math.cos(a) * 0.6, rr(0.2, 0.7), ev.z + Math.sin(a) * 0.6, Math.cos(a) * sp, rr(0.2, 1.5), Math.sin(a) * sp, rr(0.3, 0.45), rr(0.9, 1.6), 0);
+        }
+        this.shocks.push({ x: ev.x, z: ev.z, r: ev.r, t: 0, dur: 0.35 });
+        this.flashes.push({ x: ev.x, y: 1, z: ev.z, t: 0, dur: 0.3, power: 90 });
       } else if (ev.type === 'explosion') {
         const big = ev.kind !== 'hydrabolt';
         const n = ev.kind === 'meteor' ? 70 : big ? 90 : 26;
@@ -415,6 +435,17 @@ export class View {
         const hx = p.x + Math.sin(p.yaw) * 0.7, hz = p.z + Math.cos(p.yaw) * 0.7;
         const vk = SPELLS[ev.spell]?.id === 'venom' ? 2 : 0;
         for (let i = 0; i < 14; i++) P.emit(hx, 1.7, hz, rr(-1.5, 1.5), rr(0, 2.5), rr(-1.5, 1.5), rr(0.2, 0.45) * (vk ? 1.8 : 1), rr(0.5, 1.1), vk);
+      } else if (ev.type === 'drop') {
+        // el objeto sale despedido con un chispazo del color de su rareza
+        for (let i = 0; i < 10 + ev.rarity * 10; i++) {
+          const a = R() * Math.PI * 2;
+          P.emit(ev.x, 0.8, ev.z, Math.cos(a) * rr(0.5, 2.5), rr(2, 6), Math.sin(a) * rr(0.5, 2.5), rr(0.4, 0.9), rr(0.15, 0.3), 1);
+        }
+        if (ev.rarity >= 2) this.flashes.push({ x: ev.x, y: 1.5, z: ev.z, t: 0, dur: 0.5, power: ev.rarity === 3 ? 120 : 50 });
+        this.shocks.push({ x: ev.x, z: ev.z, r: 1.2 + ev.rarity * 0.5, t: 0, dur: 0.3 });
+      } else if (ev.type === 'pickup') {
+        const p = this.sim.player;
+        for (let i = 0; i < 14; i++) P.emit(p.x + rr(-0.4, 0.4), rr(0.3, 1.8), p.z + rr(-0.4, 0.4), rr(-0.5, 0.5), rr(1, 3), rr(-0.5, 0.5), rr(0.3, 0.6), rr(0.12, 0.25), 1);
       } else if (ev.type === 'playerHit') {
         this.shake = Math.max(this.shake, 0.18);
       }
@@ -661,7 +692,7 @@ export class View {
         const u = q.t / q.dur;
         if (rocks < 32) {
           this.e.set(t * 5 + q.id, t * 3, q.id);
-          this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.setFromEuler(this.e), this.v2.setScalar(0.85));
+          this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.setFromEuler(this.e), this.v2.setScalar(q.big ? 2.6 : 0.85));
           this.rocks.setMatrixAt(rocks++, this.m4);
         }
         // estela: viene de arriba a la derecha y por detrás
@@ -672,7 +703,8 @@ export class View {
         }
         if (R() < 0.7) P.emit(q.x, q.y, q.z, rr(-3, 3), rr(-2, 3), rr(-3, 3), rr(0.4, 0.9), rr(0.2, 0.4), 1);
         if (R() < 0.5) S.emit(q.x + dx * 0.05, q.y + dy * 0.05, q.z + dz * 0.05, rr(-0.5, 0.5), rr(-0.5, 0.5), rr(-0.5, 0.5), rr(0.9, 1.6), rr(2, 3.5), 0);
-        G.add(q.x, q.y, q.z, 5.5, 1, 0.5, 0.12, 0.75);
+        G.add(q.x, q.y, q.z, q.big ? 14 : 5.5, 1, 0.5, 0.12, 0.75);
+        if (q.big) for (let k = 0; k < 10; k++) P.emit(q.x + rr(-1.2, 1.2), q.y + rr(-1.2, 1.2), q.z + rr(-1.2, 1.2), dx * 0.1 + rr(-2, 2), dy * 0.1 + rr(-2, 2), dz * 0.1 + rr(-2, 2), rr(0.4, 0.9), rr(3, 6), 0);
         G.add(q.x, q.y, q.z, 2, 1, 0.9, 0.6, 0.9);
         D.add(DECAL.RING, q.tx, q.tz, q.r * 2, q.r * 2, 0, 0.3 + 0.7 * u, 0, 0.05);
         D.add(DECAL.GLOW, q.tx, q.tz, q.r * 3.4, q.r * 3.4, 0, u * u, 0, 0.05);
@@ -693,7 +725,7 @@ export class View {
       } else if (orbs < 64) {
         const fb = q.kind === 'fireball';
         this.orbs.setColorAt(orbs, this.col.setRGB(1, 1, 1));
-        const s = fb ? 0.36 : 0.22, pulse = 1 + 0.12 * Math.sin(t * 40 + q.id);
+        const s = fb ? (q.gen ? 0.22 : 0.36) : 0.22, pulse = 1 + 0.12 * Math.sin(t * 40 + q.id);
         this.m4.compose(this.v.set(q.x, q.y, q.z), this.q.identity(), this.v2.setScalar(s * pulse));
         this.orbs.setMatrixAt(orbs++, this.m4);
         G.add(q.x, q.y, q.z, (fb ? 4.2 : 2.6) * pulse, 1, 0.48, 0.1, 0.8);
@@ -719,6 +751,21 @@ export class View {
       }
     }
     // conjuro en la mano
+    // --- botín y arma equipada ---
+    this.loot.update(sim.drops, t, (x, y, z, sz, r, g, b, a) => G.add(x, y, z, sz, r, g, b, a));
+    const wp = sim.gear.weapon;
+    if ((wp?.id ?? 0) !== this.weaponId) {
+      this.weaponId = wp?.id ?? 0;
+      // la hoja brilla con el color de la rareza (sin arma: el brillo naranja original)
+      const c = wp && wp.rarity > 0 ? new THREE.Color(RARITY_COLOR[wp.rarity]) : null;
+      this.swordMats.forEach((m, i) => m.emissive.copy(c && this.swordBase[i].getHex() !== 0 ? c : this.swordBase[i]));
+    }
+    if (wp && wp.rarity >= 2) {
+      this.swordTip.getWorldPosition(this.v);
+      const c = new THREE.Color(RARITY_COLOR[wp.rarity]);
+      G.add(this.v.x, this.v.y, this.v.z, wp.rarity === 3 ? 2.2 : 1.4, c.r, c.g, c.b, 0.35);
+      if (wp.rarity === 3 && R() < 0.5) P.emit(this.v.x + rr(-0.3, 0.3), this.v.y + rr(-0.2, 0.2), this.v.z + rr(-0.3, 0.3), rr(-0.3, 0.3), rr(0.4, 1.2), rr(-0.3, 0.3), rr(0.3, 0.6), rr(0.1, 0.2), wp.power === 'toxic' ? 3 : 1);
+    }
     const hb = this.bones.get('RightHand');
     if (this.gest && hb && this.gw > 0.02) {
       const c = this.gw, ven = this.gest.venom;
@@ -842,9 +889,9 @@ export class View {
   }
 
   /** Posición en pantalla de un punto del mundo (para pruebas). */
-  screenPoint(x: number, y: number, z: number): { x: number; y: number } {
+  screenPoint(x: number, y: number, z: number): { x: number; y: number; on: boolean } {
     this.v.set(x, y, z).project(this.camera);
-    return { x: (this.v.x + 1) / 2 * window.innerWidth, y: (1 - this.v.y) / 2 * window.innerHeight };
+    return { x: (this.v.x + 1) / 2 * window.innerWidth, y: (1 - this.v.y) / 2 * window.innerHeight, on: this.v.z < 1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1 };
   }
 
   info(): { calls: number; triangles: number; particles: number } {

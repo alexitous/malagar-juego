@@ -1,5 +1,7 @@
 import { Hud } from './hud';
 import { Sim } from './sim';
+import { Inventory } from './inventory';
+import { Item, Power, Rarity, Slot, makeItem, restoreIds } from './loot';
 import { View } from './view';
 
 const params = new URLSearchParams(location.search);
@@ -11,11 +13,30 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 let sim = new Sim(Number(params.get('seed') ?? 1));
 const view = new View(canvas, sim);
 const hud = new Hud(() => sim, touch);
+const inv = new Inventory(() => sim);
 
-function reset(seed = sim.seed, auto = true): void {
+// el equipo se guarda en el navegador (no en las capturas de prueba)
+const SAVE = 'malagar.equipo.v1';
+function save(): void {
+  if (capture) return;
+  try { localStorage.setItem(SAVE, JSON.stringify({ bag: sim.bag, gear: sim.gear })); } catch { /* sin almacenamiento */ }
+}
+if (!capture) try {
+  const d = JSON.parse(localStorage.getItem(SAVE) ?? 'null');
+  if (d) {
+    const old = new Sim(0); old.bag = d.bag ?? []; old.gear = { ...old.gear, ...(d.gear ?? {}) };
+    restoreIds([...old.bag, ...Object.values(old.gear)]);
+    sim.inherit(old);
+  }
+} catch { /* guardado roto: se empieza sin equipo */ }
+inv.onChange = save;
+
+function reset(seed = sim.seed, auto = true, keepGear = true): void {
   const pillars = sim.pillars;
+  const old = sim;
   sim = new Sim(seed);
   sim.pillars = pillars; // el decorado ya está construido
+  if (keepGear) sim.inherit(old); // el equipo se conserva al volver a empezar
   sim.autoSpawn = auto;
   (view as any).sim = sim;
   view.snapCamera();
@@ -112,6 +133,8 @@ canvas.addEventListener('pointercancel', release);
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
+  if (k === 'i' || (k === 'escape' && inv.open)) { inv.toggle(k === 'i' ? undefined : false); return; }
+  if (inv.open) return;
   if (k >= '1' && k <= '6') { const i = Number(k) - 1; hud.select(i); castAt(i, mouse.x, mouse.y); }
   else if (k === ' ') { e.preventDefault(); castAt(hud.selected, mouse.x, mouse.y); }
   else if (k === 'r' && sim.player.dead) reset(sim.seed + 1);
@@ -140,8 +163,23 @@ addEventListener('resize', () => view.resize(pixelRatio));
 
 function tick(dt: number): void {
   sim.step(dt);
-  view.handleEvents(sim.drainEvents());
+  const evs = sim.drainEvents();
+  for (const ev of evs) {
+    if (ev.type === 'pickup') { inv.pickup(ev.item, ev.equipped); save(); }
+    else if (ev.type === 'bagFull') inv.message('La mochila está llena: abre el equipo y tira algo');
+  }
+  view.handleEvents(evs);
   view.sync(dt);
+}
+/** Nombres de los objetos del suelo cerca del jugador. */
+function lootLabels(): void {
+  const p = sim.player, list: { x: number; y: number; it: Item }[] = [];
+  for (const d of sim.drops) {
+    if (d.t < 0.5 || Math.hypot(d.x - p.x, d.z - p.z) > 16) continue;
+    const s = view.screenPoint(d.x, 1.5, d.z);
+    if (s.on) list.push({ x: s.x, y: s.y, it: d.item });
+  }
+  inv.labels(list);
 }
 
 let last = performance.now(), acc = 0, fps = 0, fpsAcc = 0, fpsN = 0, lowT = 0;
@@ -151,7 +189,8 @@ function frame(now: number): void {
   applyInput();
   acc += dt;
   let n = 0;
-  while (acc >= STEP && n < 3) { tick(STEP); acc -= STEP; n++; }
+  // con la ventana de equipo abierta el juego se detiene
+  while (acc >= STEP && n < 3) { if (!inv.open) tick(STEP); acc -= STEP; n++; }
   if (acc >= STEP) acc = 0; // descarta el resto en vez de entrar en espiral
   view.render();
   fpsAcc += dt; fpsN++;
@@ -162,6 +201,7 @@ function frame(now: number): void {
     if (lowT >= 2.5 && pixelRatio > 0.75) { pixelRatio = Math.max(0.75, pixelRatio - 0.25); view.resize(pixelRatio); lowT = 0; }
   }
   hud.update(dt, fps);
+  inv.update(dt); lootLabels();
   requestAnimationFrame(frame);
 }
 
@@ -172,12 +212,12 @@ const lab = {
   step(dt = STEP, n = 1, render = true): void {
     applyInput();
     for (let i = 0; i < n; i++) tick(dt);
-    if (render) { view.render(); hud.update(dt * n, 0); }
+    if (render) { view.render(); hud.update(dt * n, 0); inv.update(dt * n); lootLabels(); }
   },
   cast: (i: number, x: number, z: number) => sim.cast(i, x, z),
   move: (x: number, z: number) => { sim.player.target = { x, z }; },
   spawn: (kind: 0 | 1, x: number, z: number, hp?: number) => sim.spawnEnemy(kind, x, z, hp).id,
-  reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; view.debugCam = null; reset(seed, auto); },
+  reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; view.debugCam = null; reset(seed, auto, false); },
   select: (i: number) => hud.select(i),
   /** Coloca al jugador (para capturas). */
   place: (x: number, z: number) => { sim.player.x = x; sim.player.z = z; sim.player.target = null; view.snapCamera(); },
@@ -190,6 +230,13 @@ const lab = {
   },
   /** Cámara fija para capturas (sin argumentos vuelve a la normal). */
   lookAt: (...v: number[]) => { view.debugCam = v.length === 6 ? v : null; },
+  /** Botín: deja un objeto en el suelo / lo mete en la mochila / se lo pone. */
+  drop: (x: number, z: number, rarity: Rarity, slot?: Slot, power?: Power) => sim.dropItem(x, z, rarity, makeItem(sim.rnd, 1, rarity, slot, power)).item.id,
+  give: (rarity: Rarity, slot?: Slot, power?: Power) => { const it = makeItem(sim.rnd, 1, rarity, slot, power); sim.bag.push(it); return it.id; },
+  equip: (id: number) => sim.equip(id),
+  inventory: (open?: boolean) => { inv.toggle(open); if (open) inv.render(); },
+  /** Mata a un enemigo (para probar el botín). */
+  kill: (id: number) => { const e = sim.enemies.find((q) => q.id === id); if (e) sim.damage(e, 1e9); },
   hydraCds: () => sim.hydras[0]?.cds ?? null,
   /** Acerca (<1) o aleja la cámara y la centra en un punto; solo para capturas. */
   zoom: (k: number, x?: number, z?: number) => { view.zoom = k; view.focus = x === undefined ? null : { x, z: z ?? 0 }; },
@@ -207,6 +254,11 @@ const lab = {
     hydras: sim.hydras.map((h) => ({ x: h.x, z: h.z, t: h.t, shots: h.shots, venom: h.venom })),
     poisoned: sim.enemies.filter((e) => !e.dead && e.poison > 0).length,
     storms: sim.storms.length,
+    drops: sim.drops.map((d) => ({ x: d.x, z: d.z, rarity: d.item.rarity, slot: d.item.slot, name: d.item.name })),
+    bag: sim.bag.map((it) => it.name),
+    gear: Object.fromEntries(Object.entries(sim.gear).map(([k, v]) => [k, v ? { name: v.name, rarity: v.rarity, power: v.power ?? null } : null])),
+    stats: { ...sim.stats, maxHp: sim.player.maxHp, maxMana: sim.player.maxMana },
+    tornadoCount: sim.tornados.length,
     ...view.info(),
   }),
 };

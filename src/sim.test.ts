@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { STREET, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, POISON_DPS, POISON_SLOW, POISON_TIME, SPELLS, Sim, makePillars, tri } from './sim';
+import { RARITY_NAME, makeItem, rollRarity } from './loot';
+import { mulberry32 as mulberry, STREET, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, POISON_DPS, POISON_SLOW, POISON_TIME, SPELLS, Sim, makePillars, tri } from './sim';
 
 const DT = 1 / 60;
 function mk(): Sim {
@@ -204,5 +205,95 @@ describe('reglas', () => {
     for (let i = 0; i < 60 * 30; i++) { s.step(DT); s.player.hp = 100; }
     expect(s.enemies.length).toBeGreaterThan(5);
     for (const e of s.enemies) { expect(Math.abs(e.x)).toBeLessThanOrEqual(STREET.x + 0.01); expect(Math.abs(e.z)).toBeLessThanOrEqual(STREET.z + 0.01); }
+  });
+});
+
+describe('botín', () => {
+  it('los enemigos sueltan objetos y se recogen al pasar', () => {
+    const s = mk();
+    for (let i = 0; i < 40; i++) { const e = s.spawnEnemy(1, 5 + (i % 5), 5, 1); s.damage(e, 10); }
+    expect(s.drops.length).toBeGreaterThan(15); // los brutos sueltan ~70 %
+    const d = s.drops[0];
+    run(s, 0.7);
+    s.player.x = d.x; s.player.z = d.z;
+    run(s, 0.05);
+    expect(s.bag.length + Object.values(s.gear).filter(Boolean).length).toBeGreaterThan(0);
+    expect(s.drops.includes(d)).toBe(false);
+  });
+  it('la rareza sale con las probabilidades esperadas', () => {
+    const r = mulberry(3), n = [0, 0, 0, 0];
+    for (let i = 0; i < 20000; i++) n[rollRarity(r, false)]++;
+    expect(n[3] / 20000).toBeGreaterThan(0.008); expect(n[3] / 20000).toBeLessThan(0.025);
+    expect(n[0]).toBeGreaterThan(n[1]); expect(n[1]).toBeGreaterThan(n[2]);
+    expect(RARITY_NAME[3]).toBe('Legendario');
+  });
+  it('equipar suma atributos y cambia el daño, la vida y la recarga', () => {
+    const s = mk();
+    const it = makeItem(s.rnd, 1, 2, 'weapon');
+    it.stats = { power: 50, life: 40, haste: 20 };
+    s.bag.push(it);
+    expect(s.equip(it.id)).toBe(true);
+    expect(s.player.maxHp).toBe(140);
+    const e = s.spawnEnemy(0, 10, 0, 1000);
+    s.damage(e, 100);
+    expect(e.hp).toBeCloseTo(850);
+    s.cast(0, 10, 0);
+    expect(s.cds[0]).toBeCloseTo(SPELLS[0].cd * 0.8);
+    expect(s.unequip('weapon')).toBe(true);
+    expect(s.player.maxHp).toBe(100);
+  });
+  it('las armas legendarias tienen poder y las demás no', () => {
+    const s = mk();
+    for (let i = 0; i < 30; i++) {
+      const it = makeItem(s.rnd, 3, 3);
+      expect(it.slot).toBe('weapon'); expect(it.power).toBeTruthy();
+      expect(makeItem(s.rnd, 3, 2).power).toBeUndefined();
+    }
+  });
+});
+
+describe('poderes legendarios', () => {
+  const armed = (power: any) => { const s = mk(); const it = makeItem(s.rnd, 1, 3, 'weapon', power); s.bag.push(it); s.equip(it.id); s.player.mana = 1e9; s.player.maxMana = 1e9; return s; };
+  it('Ascuas Gemelas: la bola de fuego se parte en tres', () => {
+    const s = armed('split');
+    s.cast(0, 10, 0);
+    let frags = 0;
+    run(s, 1.2, () => { frags = Math.max(frags, s.projectiles.filter((q) => q.gen === 1).length); });
+    expect(frags).toBe(3);
+  });
+  it('Colmillo de la Tormenta: los disparos de la hidra rebotan', () => {
+    const s = armed('chain');
+    for (let i = 0; i < 4; i++) { const e = s.spawnEnemy(1, 10 + i * 3, i * 2, 1e6); e.speed = 0; }
+    s.cast(3, 4, 0);
+    let bounced = false;
+    run(s, 5, () => { if (s.projectiles.some((q) => (q.gen ?? 0) > 0)) bounced = true; });
+    expect(bounced).toBe(true);
+  });
+  it('Hoja de la Víbora: el fuego envenena', () => {
+    const s = armed('toxic');
+    const e = s.spawnEnemy(0, 10, 0, 1e6); e.speed = 0;
+    s.cast(0, 10, 0);
+    run(s, 1.2);
+    expect(e.poison).toBeGreaterThan(0);
+  });
+  it('Corona del Fénix: onda de fuego al lanzar', () => {
+    const s = armed('nova');
+    const e = s.spawnEnemy(0, 2, 0, 1000); e.speed = 0;
+    s.cast(1, -10, 0); // el muro sale hacia el otro lado
+    expect(e.hp).toBeLessThan(1000);
+  });
+  it('Báculo del Eco: dos tornados en espejo', () => {
+    const s = armed('twin');
+    s.cast(2, 10, 0);
+    expect(s.tornados.length).toBe(2);
+    run(s, 0.5);
+    expect(s.tornados[0].lat).toBeCloseTo(-s.tornados[1].lat);
+  });
+  it('Martillo del Cometa: cometa gigante al final de la lluvia', () => {
+    const s = armed('comet');
+    s.cast(4, 10, 0);
+    let big = false;
+    run(s, 6, () => { if (s.projectiles.some((q) => q.big)) big = true; });
+    expect(big).toBe(true);
   });
 });

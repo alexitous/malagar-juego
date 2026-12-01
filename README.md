@@ -12,6 +12,21 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 5. **Lluvia de meteoritos**: 14 meteoritos caen sobre la zona elegida.
 6. **Hidra de veneno**: como la de fuego (30 s, tres cabezas), pero escupe veneno en parábola: envenena a los que alcanza (9 de daño por segundo durante 5 s y van al 60 % de velocidad) y deja charcos que envenenan a quien los pisa. Prefiere apuntar a los que aún no están envenenados.
 
+### Botín y equipo
+- Los enemigos sueltan objetos al morir: el necrófago un 20 % de las veces y el bruto un 70 %, y el bruto da mejor rareza. Cada objeto cae con una columna de luz del color de su rareza: gris común, azul mágico, amarillo raro, naranja legendario.
+- Se recogen al pasar por encima. Si el hueco está vacío, el objeto se equipa solo; si no, va a la mochila (20 plazas).
+- **Equipo (I)** abre la ventana con los 5 huecos (arma, casco, pechera, guantes, botas) y la mochila. Al tocar un objeto se ven sus atributos y la comparación con lo que llevas; desde ahí se equipa, se quita o se tira. El juego se detiene mientras la ventana está abierta.
+- Atributos: daño de hechizos, vida, maná, maná por segundo, recarga, velocidad y daño recibido. El nivel de los objetos sube con el tiempo de partida.
+- El equipo se guarda en el navegador y se conserva al volver a empezar. La hoja de la espada brilla con el color de la rareza del arma.
+- **Armas legendarias**: cada una cambia un hechizo:
+  - Espada de las Ascuas Gemelas: la bola de fuego se parte en tres al explotar.
+  - Colmillo de la Tormenta: los disparos de las hidras rebotan hasta dos veces.
+  - Hoja de la Víbora: todo el fuego envenena.
+  - Filo del Fénix: cada hechizo suelta una onda de fuego alrededor.
+  - Sable del Eco: dos tornados en espejo y un muro el doble de ancho.
+  - Espadón del Cometa: la lluvia de meteoritos acaba con un cometa gigante.
+- Código: `src/loot.ts` (objetos y tiradas), `src/icons.ts` (dibujos), `src/lootview.ts` (objetos en el suelo), `src/inventory.ts` (ventana, avisos y nombres). `tools/botin.mjs` saca capturas.
+
 ## Controles
 Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona (por defecto) y cenital.
 - **Tercera persona, móvil**: joystick abajo a la izquierda; arrastra por la pantalla para girar la cámara; toca un hechizo para lanzarlo al enemigo más cercano o toca el suelo para elegir el punto.
