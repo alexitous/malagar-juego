@@ -9,6 +9,40 @@ import { DEATH_TIME, METEOR_COUNT, SPELLS, STREET, Sim, SimEvent } from './sim';
 import calle from './calle.json';
 
 const R = Math.random;
+/** Gesto del brazo derecho al lanzar: fotogramas clave con la dirección del brazo y del antebrazo en el espacio del
+ *  personaje (+z delante, +y arriba, -x su derecha), el giro del tronco (radianes, <0 lleva el hombro derecho atrás)
+ *  y la inclinación (>0 hacia delante). El hechizo sale en el instante 0: el amago es muy corto y el golpe llega enseguida. */
+interface GKey { t: number; up: [number, number, number]; lo: [number, number, number]; twist: number; lean: number }
+interface Gesture { dur: number; keys: GKey[]; glow: [number, number, number] }
+const GESTURES: Record<string, Gesture> = {
+  // empuje: mano junto a la oreja y estirar el brazo hacia el objetivo
+  thrust: { dur: 0.62, glow: [1, 0.55, 0.15], keys: [
+    { t: 0, up: [-0.55, -0.35, -0.45], lo: [-0.05, 0.85, 0.35], twist: -0.35, lean: -0.04 },
+    { t: 0.14, up: [-0.12, 0.08, 1], lo: [-0.04, 0.1, 1], twist: 0.28, lean: 0.12 },
+    { t: 0.3, up: [-0.14, 0.04, 1], lo: [-0.04, 0.06, 1], twist: 0.22, lean: 0.1 },
+  ] },
+  // barrido: de cruzado delante del pecho a abierto hacia su derecha
+  sweep: { dur: 0.7, glow: [1, 0.55, 0.15], keys: [
+    { t: 0, up: [0.55, -0.1, 0.8], lo: [0.9, 0.15, 0.3], twist: 0.3, lean: 0.02 },
+    { t: 0.2, up: [-0.75, 0.05, 0.65], lo: [-0.85, 0.12, 0.5], twist: -0.3, lean: 0.08 },
+    { t: 0.36, up: [-0.8, 0.05, 0.55], lo: [-0.85, 0.1, 0.45], twist: -0.32, lean: 0.06 },
+  ] },
+  // invocar: brazo en alto y golpe hacia el suelo donde aparece la hidra
+  summon: { dur: 0.8, glow: [1, 0.55, 0.15], keys: [
+    { t: 0, up: [-0.35, 0.92, 0.15], lo: [-0.1, 1, 0.1], twist: -0.15, lean: -0.1 },
+    { t: 0.1, up: [-0.3, 0.95, 0.2], lo: [-0.1, 1, 0.25], twist: -0.15, lean: -0.12 },
+    { t: 0.26, up: [-0.15, -0.3, 1], lo: [-0.05, -0.65, 1], twist: 0.25, lean: 0.22 },
+    { t: 0.45, up: [-0.15, -0.32, 1], lo: [-0.05, -0.68, 1], twist: 0.22, lean: 0.2 },
+  ] },
+  // llamar a los meteoritos: brazo alzado hacia el cielo, por delante
+  sky: { dur: 0.95, glow: [1, 0.55, 0.15], keys: [
+    { t: 0, up: [-0.4, -0.5, 0.75], lo: [-0.2, 0.3, 0.95], twist: -0.2, lean: 0.05 },
+    { t: 0.18, up: [-0.3, 0.82, 0.48], lo: [-0.15, 0.92, 0.38], twist: 0.1, lean: -0.15 },
+    { t: 0.55, up: [-0.3, 0.84, 0.45], lo: [-0.15, 0.94, 0.33], twist: 0.1, lean: -0.15 },
+  ] },
+};
+const SPELL_GESTURE: Record<string, string> = { fireball: 'thrust', wall: 'sweep', tornado: 'sweep', hydra: 'summon', venom: 'summon', meteors: 'sky' };
+const smooth = (x: number) => x * x * (3 - 2 * x);
 /** Enemigos animados: segundo del clip 'attack' en que el garfio golpea; metros por ciclo de 'walk' y de 'jog'. */
 const ATTACK_HIT = 0.33, WALK_STRIDE = 1.3, JOG_STRIDE = 3.2;
 const rr = (a: number, b: number) => a + R() * (b - a);
@@ -64,6 +98,8 @@ export class View {
   blasts = new Blasts(24);
   hydra = new HydraView();
   zoom = 1;
+  /** Cámara fija [x, y, z, mira x, y, z] para capturas de prueba (null = normal). */
+  debugCam: number[] | null = null;
   /** 'tp' = tercera persona con cámara orbital detrás del personaje; 'top' = vista cenital fija. */
   mode: 'tp' | 'top' = 'tp';
   /** Hacia dónde mira la cámara en tercera persona: (sin, cos) de camYaw sobre el suelo; camPitch > 0 mira hacia abajo. */
@@ -79,6 +115,10 @@ export class View {
   private camDist = 18;
   private model = new THREE.Group();
   private bones = new Map<string, BoneRest>();
+  /** Gesto de lanzamiento en curso. */
+  private gest: { g: Gesture; t: number; venom: boolean } | null = null;
+  private hand = new THREE.Vector3();
+  private gw = 0;
   private rootY = 0;
   private enemyMesh: THREE.InstancedMesh[] = [];
   /** Enemigos con el modelo animado (null hasta que carga croc.glb: mientras tanto, las figuras simples). */
@@ -95,6 +135,8 @@ export class View {
   private booms: Boom[] = [];
   private acc = new Map<string, number>();
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private q2 = new THREE.Quaternion();
+  private q3 = new THREE.Quaternion(); private q4 = new THREE.Quaternion(); private q5 = new THREE.Quaternion();
+  private gU = new THREE.Vector3(); private gL = new THREE.Vector3();
   private v = new THREE.Vector3(); private v2 = new THREE.Vector3(); private e = new THREE.Euler();
   private col = new THREE.Color();
   private ray = new THREE.Raycaster();
@@ -246,6 +288,22 @@ export class View {
     b.bone.quaternion.copy(b.rest).multiply(this.q2);
   }
 
+  /** Orienta un hueso para que apunte (de él a su hijo) en la dirección dir (espacio del personaje), mezclando con peso w. */
+  private aim(name: string, child: string, dir: THREE.Vector3, w: number): void {
+    const b = this.bones.get(name), c = this.bones.get(child);
+    if (!b || !c || w <= 0) return;
+    const parent = b.bone.parent!;
+    parent.updateWorldMatrix(true, false);
+    const pq = parent.getWorldQuaternion(this.q2);
+    const restW = this.q.copy(pq).multiply(b.rest);
+    const cur = this.v.copy(c.bone.position).normalize().applyQuaternion(restW);
+    const want = this.v2.copy(dir).normalize().applyQuaternion(this.model.getWorldQuaternion(this.q3));
+    const r = this.q4.setFromUnitVectors(cur, want);
+    // local = pq^-1 * r * pq * rest
+    const target = this.q5.copy(pq).invert().multiply(r).multiply(pq).multiply(b.rest);
+    b.bone.quaternion.slerp(target, w);
+  }
+
   private animatePlayer(dt: number): void {
     const p = this.sim.player, t = this.time;
     this.model.position.set(p.x, 0, p.z);
@@ -261,12 +319,34 @@ export class View {
     this.rot('RightUpperLeg', X, s * 0.55 * w);
     this.rot('LeftLowerLeg', X, Math.max(0, c) * 0.75 * w);
     this.rot('RightLowerLeg', X, Math.max(0, -c) * 0.75 * w);
-    this.rot('Spine', X, 0.1 * w + breathe + cast * 0.12, Y, s * 0.06 * w - cast * 0.35);
-    this.rot('Chest', X, breathe, Y, -cast * 0.25);
+    // gesto de lanzamiento: fotograma interpolado y peso (entra de golpe, sale suave)
+    let gw = 0, twist = 0, lean = 0;
+    const G = this.gest;
+    if (G) {
+      G.t += dt;
+      const k = G.g.keys, tt = G.t;
+      let i = 0;
+      while (i < k.length - 1 && tt > k[i + 1].t) i++;
+      const a = k[i], b = k[Math.min(i + 1, k.length - 1)];
+      const u = b === a ? 0 : smooth(Math.min(1, Math.max(0, (tt - a.t) / (b.t - a.t))));
+      this.gU.set(...a.up).lerp(this.v.set(...b.up), u);
+      this.gL.set(...a.lo).lerp(this.v.set(...b.lo), u);
+      twist = a.twist + (b.twist - a.twist) * u; lean = a.lean + (b.lean - a.lean) * u;
+      const last = k[k.length - 1].t;
+      gw = Math.min(1, tt / 0.05) * (tt < last ? 1 : 1 - smooth(Math.min(1, (tt - last) / (G.g.dur - last))));
+      if (tt >= G.g.dur) this.gest = null;
+    }
+    this.rot('Spine', X, 0.1 * w + breathe + lean * gw * 0.6, Y, s * 0.06 * w + twist * gw * 0.55);
+    this.rot('Chest', X, breathe + lean * gw * 0.4, Y, twist * gw * 0.45);
     this.rot('Head', Y, s * 0.04 * w + Math.sin(t * 0.7) * 0.05 * (1 - w));
     this.rot('LeftUpperArm', X, s * 0.3 * w - cast * 0.2);
-    this.rot('RightUpperArm', X, -s * 0.25 * w - cast * 1.15, Z, -cast * 0.3);
-    this.rot('RightLowerArm', X, -cast * 0.5);
+    this.rot('RightUpperArm', X, -s * 0.25 * w);
+    this.rot('RightLowerArm', X, 0);
+    if (gw > 0) {
+      this.aim('RightUpperArm', 'RightLowerArm', this.gU, gw);
+      this.aim('RightLowerArm', 'RightHand', this.gL, gw);
+    }
+    this.gw = gw;
     const sway = Math.sin(t * 2.2) * 0.04;
     for (const side of ['Left', 'Right']) {
       this.rot(`Cape${side}1`, X, 0.12 * w + sway * 0.5);
@@ -329,6 +409,8 @@ export class View {
           P.emit(ev.x, rr(0.4, 1.4), ev.z, Math.cos(a) * rr(0.5, 2.5), rr(1, 4), Math.sin(a) * rr(0.5, 2.5), rr(0.4, 0.9), rr(0.3, 0.6), 1);
         }
       } else if (ev.type === 'cast') {
+        const id = SPELLS[ev.spell]?.id ?? 'fireball';
+        this.gest = { g: GESTURES[SPELL_GESTURE[id] ?? 'thrust'], t: 0, venom: id === 'venom' };
         const p = this.sim.player;
         const hx = p.x + Math.sin(p.yaw) * 0.7, hz = p.z + Math.cos(p.yaw) * 0.7;
         const vk = SPELLS[ev.spell]?.id === 'venom' ? 2 : 0;
@@ -637,10 +719,15 @@ export class View {
       }
     }
     // conjuro en la mano
-    const pl = sim.player;
-    if (pl.castT > 0) {
-      const c = Math.sin(Math.PI * (1 - pl.castT / pl.castDur));
-      G.add(pl.x + Math.sin(pl.yaw) * 0.8, 1.8, pl.z + Math.cos(pl.yaw) * 0.8, 3.2 * c, 1, 0.55, 0.15, 0.9 * c);
+    const hb = this.bones.get('RightHand');
+    if (this.gest && hb && this.gw > 0.02) {
+      const c = this.gw, ven = this.gest.venom;
+      hb.bone.getWorldPosition(this.hand);
+      // el conjuro brilla en la palma y suelta chispas mientras dura el gesto
+      if (ven) G.add(this.hand.x, this.hand.y, this.hand.z, 2.4 * c, 0.35, 1, 0.12, 0.85 * c);
+      else G.add(this.hand.x, this.hand.y, this.hand.z, 2.4 * c, 1, 0.55, 0.15, 0.85 * c);
+      G.add(this.hand.x, this.hand.y, this.hand.z, 0.8 * c, 1, 0.95, 0.7, c);
+      if (R() < 0.8 * c) P.emit(this.hand.x + rr(-0.08, 0.08), this.hand.y + rr(-0.08, 0.08), this.hand.z + rr(-0.08, 0.08), rr(-0.6, 0.6), rr(0.2, 1.4), rr(-0.6, 0.6), rr(0.15, 0.35), ven ? rr(0.3, 0.6) : rr(0.25, 0.5), ven ? 2 : 0);
     }
 
     // --- explosiones ---
@@ -711,6 +798,10 @@ export class View {
       const cd = this.camDist * this.zoom;
       this.camera.position.set(this.camTarget.x + sx, cd * 0.8 + sy, this.camTarget.z + cd * 0.6);
       this.camera.lookAt(this.camTarget.x + sx, 1 + sy, this.camTarget.z);
+    }
+    if (this.debugCam) { // cámara fija para capturas de prueba
+      const d = this.debugCam;
+      this.camera.position.set(d[0], d[1], d[2]); this.camera.lookAt(d[3], d[4], d[5]);
     }
     this.particles.setGain(tp ? 0.5 : 1);
     this.sky.position.copy(this.camera.position);

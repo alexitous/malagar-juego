@@ -177,7 +177,7 @@ const lab = {
   cast: (i: number, x: number, z: number) => sim.cast(i, x, z),
   move: (x: number, z: number) => { sim.player.target = { x, z }; },
   spawn: (kind: 0 | 1, x: number, z: number, hp?: number) => sim.spawnEnemy(kind, x, z, hp).id,
-  reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; reset(seed, auto); },
+  reset: (seed = 1, auto = false) => { view.zoom = 1; view.focus = null; view.debugCam = null; reset(seed, auto); },
   select: (i: number) => hud.select(i),
   /** Coloca al jugador (para capturas). */
   place: (x: number, z: number) => { sim.player.x = x; sim.player.z = z; sim.player.target = null; view.snapCamera(); },
@@ -188,6 +188,8 @@ const lab = {
     if (pitch !== undefined) view.camPitch = pitch;
     if (dist !== undefined) view.tpDist = dist;
   },
+  /** Cámara fija para capturas (sin argumentos vuelve a la normal). */
+  lookAt: (...v: number[]) => { view.debugCam = v.length === 6 ? v : null; },
   hydraCds: () => sim.hydras[0]?.cds ?? null,
   /** Acerca (<1) o aleja la cámara y la centra en un punto; solo para capturas. */
   zoom: (k: number, x?: number, z?: number) => { view.zoom = k; view.focus = x === undefined ? null : { x, z: z ?? 0 }; },

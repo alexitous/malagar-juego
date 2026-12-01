@@ -27,6 +27,7 @@ Dos vistas, que se cambian con el botón **Vista** o la tecla V: tercera persona
 - `public/hidra/`: cabeza y mandíbula (`hidra.glb`, 6.900 triángulos) con mapas horneados de color, normales y máscara (AO, lava, incandescente).
 - `tools/hidra/`: `sdf.py` esculpe la cabeza como campo de distancias, `bl_bake.py` hornea alta sobre baja en Blender, `tex.py` monta las texturas; `cuello.py` genera la piel repetible de los cuellos; `tools/hidra.mjs` saca capturas de cerca. La hidra de veneno usa las mismas mallas con otra paleta en el sombreador; `tools/veneno.mjs` saca sus capturas.
 - `src/hud.ts`, `src/main.ts`: interfaz, entrada, bucle y ganchos de prueba.
+- Gesto al lanzar: cada hechizo mueve el brazo libre (`GESTURES` en `src/view.ts`): empuje para la bola de fuego, barrido para muro y tornado, brazo en alto y golpe al suelo para las hidras, brazo al cielo para los meteoritos; la palma brilla mientras dura. `tools/brazo.mjs` saca tiras de capturas de cada gesto.
 - `tools/shot.mjs`: prueba de humo con Chromium sin GPU; guarda capturas en `shots/`.
 - `public/malagar.glb`, `public/sword.glb`: modelo y espada.
 - `public/croc.glb`: enemigos (Crocodile): 12.000 triángulos, textura de color de 2048, esqueleto de 22 huesos y 6 animaciones (`idle`, `walk`, `jog`, `attack`, `hit`, `death`). Los dos tipos lo usan: el necrófago a 1,95 m trotando y el bruto a 2,73 m caminando, más rojizo.
