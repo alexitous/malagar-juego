@@ -84,10 +84,10 @@ export class Hud {
     $('help').innerHTML = tp
       ? (touch
         ? 'Joystick abajo a la izquierda para moverte · Arrastra para girar la cámara<br>Toca un hechizo para lanzarlo al enemigo más cercano, o toca el suelo para elegir el punto.'
-        : 'WASD: moverte · Arrastra con el botón derecho: girar la cámara · Rueda: acercar<br>Teclas 1–6: lanzar hacia el cursor · Clic derecho o Espacio: hechizo seleccionado · V: cambiar de vista')
+        : 'WASD: moverte · Arrastra con el botón derecho: girar la cámara · Rueda: acercar<br>Teclas 1–6: lanzar hacia el cursor · Clic derecho o Espacio: hechizo seleccionado · V: cambiar de vista · I: equipo')
       : (touch
         ? 'Joystick en la parte inferior izquierda para moverte.<br>Elige un hechizo y toca el suelo para lanzarlo.'
-        : 'Clic izquierdo: moverte · Teclas 1–6: lanzar el hechizo hacia el cursor<br>Clic derecho o Espacio: lanzar el hechizo seleccionado · WASD también mueve · V: cambiar de vista');
+        : 'Clic izquierdo: moverte · Teclas 1–6: lanzar el hechizo hacia el cursor<br>Clic derecho o Espacio: lanzar el hechizo seleccionado · WASD también mueve · V: cambiar de vista · I: equipo');
     $('help').style.opacity = '1'; this.helpT = 9;
   }
 
