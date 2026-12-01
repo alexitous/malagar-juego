@@ -6,6 +6,7 @@ import { Blasts, DECAL, Decals, Flames, Glows, Particles, emberMaterial, skyDome
 import { HydraView } from './hydra';
 import { Crowd, Pose } from './crowd';
 import { LootView } from './lootview';
+import { CaveView } from './caveview';
 import { RARITY_COLOR } from './loot';
 import { DEATH_TIME, METEOR_COUNT, SPELLS, STREET, Sim, SimEvent } from './sim';
 import calle from './calle.json';
@@ -122,6 +123,9 @@ export class View {
   private hand = new THREE.Vector3();
   private gw = 0;
   private loot = new LootView();
+  /** Decorado de la cueva (null en la calle). */
+  cave: CaveView | null = null;
+  private hemi!: THREE.HemisphereLight; private moon!: THREE.DirectionalLight;
   /** Materiales de la espada (se tiñen según la rareza del arma equipada). */
   private swordMats: THREE.MeshStandardMaterial[] = [];
   private swordTip = new THREE.Object3D();
@@ -160,8 +164,9 @@ export class View {
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environmentIntensity = 0.22;
     // La luz de la calle (luna, cielo y farolillos) va horneada en el mapa de luz; estas solo dan volumen a los personajes
-    this.scene.add(new THREE.HemisphereLight(0x5a6a96, 0x140e0c, 0.1));
-    const moon = new THREE.DirectionalLight(0x8aa2ff, 0.18);
+    this.hemi = new THREE.HemisphereLight(0x5a6a96, 0x140e0c, 0.1);
+    this.scene.add(this.hemi);
+    const moon = this.moon = new THREE.DirectionalLight(0x8aa2ff, 0.18);
     moon.position.set(-4.5, 10, 5.5);
     this.sky = skyDome(new THREE.Vector3(0.75, 0.42, -0.5));
     this.scene.add(this.sky);
@@ -251,9 +256,22 @@ export class View {
     this.scene.add(halos.mesh);
   }
 
+  /** Cueva: relieve generado, sin cielo; luz casi toda horneada y la de los hechizos y la antorcha del personaje. */
+  private loadCave(base: string): void {
+    this.cave = new CaveView(this.sim.cave!, base, this.renderer);
+    this.scene.add(this.cave.group);
+    this.sky.visible = false;
+    this.scene.background = new THREE.Color(0x010102);
+    (this.scene.fog as THREE.Fog).color.set(0x010102);
+    this.scene.environmentIntensity = 0.12;
+    this.hemi.color.set(0x7a8cb0); this.hemi.groundColor.set(0x2a1a10); this.hemi.intensity = 0.32; this.moon.intensity = 0.05;
+    this.torch.intensity = 24; this.torch.distance = 15;
+  }
+
   async load(base: string): Promise<void> {
     const loader = new GLTFLoader();
-    const [body, sword, croc] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), loader.loadAsync(base + 'croc.glb'), this.loadStreet(base, loader), this.hydra.load(base, loader)]);
+    const world = this.sim.cave ? Promise.resolve(this.loadCave(base)) : this.loadStreet(base, loader);
+    const [body, sword, croc] = await Promise.all([loader.loadAsync(base + 'malagar.glb'), loader.loadAsync(base + 'sword.glb'), loader.loadAsync(base + 'croc.glb'), world, this.hydra.load(base, loader)]);
     this.crowd = new Crowd(croc.scene, croc.animations, 96, ['idle', 'walk', 'jog']);
     this.scene.add(this.crowd.mesh);
     for (const m of this.enemyMesh) { this.scene.remove(m); m.geometry.dispose(); }
@@ -815,6 +833,7 @@ export class View {
     else this.torch.position.set(sim.player.x, 3.2, sim.player.z + 0.8);
     this.torch.intensity = 55 * (0.92 + 0.08 * Math.sin(t * 11));
 
+    if (this.cave) this.cave.update(dt, this.time, this.camera.position, this.v.set(this.sim.player.x, 0, this.sim.player.z), this.debugCam ? 0 : this.mode === 'tp' ? 1.6 : 3.6, F, P, this.mode === 'tp');
     D.end(); G.end(); F.end(); B.end();
     P.update(dt); S.update(dt);
 
@@ -836,9 +855,19 @@ export class View {
       const ty = 1.85;
       // la cámara se acerca lo necesario para no salirse del pasillo de la calle ni hundirse en el suelo
       let k = this.tpDist;
+      if (this.cave) {
+        // la cámara no se mete en la roca: se acerca hasta el primer punto donde el relieve corta la línea
+        for (let s = 0.4; s < k; s += 0.25) {
+          const x = this.camTarget.x - dx * s, y = ty - dy * s, z = this.camTarget.z - dz * s;
+          if (this.cave.heightAt(x, z) > y - 0.35 || this.cave.ceilAt(x, z) < y + 0.4) { k = Math.max(0.6, s - 0.3); break; }
+        }
+      } else {
       const zMin = -(STREET.z + 0.75), zMax = STREET.z + 0.35, xMax = STREET.x + 14.5;
       const lim = (o: number, d: number, lo: number, hi: number) => { if (d > 1e-5) k = Math.min(k, Math.max(0.6, (o - lo) / d)); else if (d < -1e-5) k = Math.min(k, Math.max(0.6, (o - hi) / d)); };
-      lim(this.camTarget.z, dz, zMin, zMax); lim(this.camTarget.x, dx, -xMax, xMax); lim(ty, dy, 0.35, 30);
+      lim(this.camTarget.z, dz, zMin, zMax); lim(this.camTarget.x, dx, -xMax, xMax);
+      }
+      // sin hundirse en el suelo
+      if (dy > 1e-5) k = Math.min(k, Math.max(0.6, (ty - 0.35) / dy));
       this.camera.position.set(this.camTarget.x - dx * k + sx, ty - dy * k + sy, this.camTarget.z - dz * k);
       this.camera.lookAt(this.camTarget.x + dx * 4 + sx, ty + dy * 4 + sy, this.camTarget.z + dz * 4);
     } else {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CHAMBERS, FLOOR, getCave } from './cave';
 import { RARITY_NAME, makeItem, rollRarity } from './loot';
 import { mulberry32 as mulberry, STREET, HYDRA_LIFE, METEOR_COUNT, METEOR_RADIUS, POISON_DPS, POISON_SLOW, POISON_TIME, SPELLS, Sim, makePillars, tri } from './sim';
 
@@ -295,5 +296,41 @@ describe('poderes legendarios', () => {
     let big = false;
     run(s, 6, () => { if (s.projectiles.some((q) => q.big)) big = true; });
     expect(big).toBe(true);
+  });
+});
+
+describe('cueva', () => {
+  const cave = getCave();
+  it('todas las cámaras son transitables y están conectadas con la entrada', () => {
+    cave.updateFlow(0, 5);
+    for (const c of CHAMBERS) {
+      const k = cave.cellOf(c.x + (c.theme === 'lava' ? -8 : c.theme === 'lago' ? 7 : 0), c.z);
+      expect(cave.walk(k), c.name).toBe(true);
+      expect(Number.isFinite(cave.flow[k]), c.name).toBe(true);
+    }
+    expect(cave.typeAt(30, -11)).not.toBe(FLOOR); // el río de lava no se pisa
+  });
+  it('un enemigo encuentra el camino desde la cámara más lejana rodeando las paredes', () => {
+    const s = new Sim(3, cave); s.autoSpawn = false;
+    s.player.hp = 1e9; s.player.maxHp = 1e9;
+    const e = s.spawnEnemy(0, 28, 21, 1e6); // osario
+    let t = 0;
+    while (t < 40 && Math.hypot(e.x - s.player.x, e.z - s.player.z) > 2) { s.step(DT); t += DT; expect(cave.dist(e.x, e.z)).toBeGreaterThan(-0.05); }
+    expect(t).toBeLessThan(40);
+  });
+  it('el jugador no atraviesa la roca ni cruza la lava', () => {
+    const s = new Sim(1, cave); s.autoSpawn = false;
+    s.player.target = { x: 0, z: 40 }; // hacia la pared sur
+    run(s, 4);
+    expect(cave.dist(s.player.x, s.player.z)).toBeGreaterThan(0.3);
+    s.player.x = 22; s.player.z = -11; s.player.target = { x: 40, z: -11 };
+    run(s, 4);
+    expect(s.player.x).toBeLessThan(30);
+  });
+  it('los enemigos salen de madrigueras lejos del jugador', () => {
+    const s = new Sim(2, cave);
+    run(s, 8);
+    expect(s.enemies.length).toBeGreaterThan(3);
+    for (const e of s.enemies) expect(cave.dist(e.x, e.z)).toBeGreaterThan(0);
   });
 });

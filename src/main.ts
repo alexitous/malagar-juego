@@ -1,5 +1,7 @@
 import { Hud } from './hud';
 import { Sim } from './sim';
+import { getCave } from './cave';
+import { Minimap } from './minimap';
 import { Inventory } from './inventory';
 import { Item, Power, Rarity, Slot, makeItem, restoreIds } from './loot';
 import { View } from './view';
@@ -10,7 +12,11 @@ if (params.has('shot')) document.body.classList.add('shot');
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
-let sim = new Sim(Number(params.get('seed') ?? 1));
+// mapa: ?mapa=cueva|calle, o el último elegido
+const MAPA = 'malagar.mapa';
+const mapa = params.get('mapa') ?? (capture ? 'calle' : localStorage.getItem(MAPA)) ?? 'calle';
+const cave = mapa === 'cueva' ? getCave() : null;
+let sim = new Sim(Number(params.get('seed') ?? 1), cave);
 const view = new View(canvas, sim);
 const hud = new Hud(() => sim, touch);
 const inv = new Inventory(() => sim);
@@ -34,7 +40,7 @@ inv.onChange = save;
 function reset(seed = sim.seed, auto = true, keepGear = true): void {
   const pillars = sim.pillars;
   const old = sim;
-  sim = new Sim(seed);
+  sim = new Sim(seed, cave);
   sim.pillars = pillars; // el decorado ya está construido
   if (keepGear) sim.inherit(old); // el equipo se conserva al volver a empezar
   sim.autoSpawn = auto;
@@ -42,6 +48,13 @@ function reset(seed = sim.seed, auto = true, keepGear = true): void {
   view.snapCamera();
 }
 hud.onRetry = () => reset(sim.seed + 1);
+const minimap = cave ? new Minimap(cave, document.getElementById('minimap') as HTMLCanvasElement) : null;
+if (minimap) minimap.onZone = (n) => hud.zone(n);
+hud.setMap(mapa === 'cueva' ? 'Cueva' : 'Calle', () => {
+  const next = mapa === 'cueva' ? 'calle' : 'cueva';
+  try { localStorage.setItem(MAPA, next); } catch { /* */ }
+  const u = new URL(location.href); u.searchParams.set('mapa', next); location.href = u.toString();
+});
 
 // ---------- entrada ----------
 const keys = new Set<string>();
@@ -201,7 +214,7 @@ function frame(now: number): void {
     if (lowT >= 2.5 && pixelRatio > 0.75) { pixelRatio = Math.max(0.75, pixelRatio - 0.25); view.resize(pixelRatio); lowT = 0; }
   }
   hud.update(dt, fps);
-  inv.update(dt); lootLabels();
+  inv.update(dt); lootLabels(); minimap?.update(dt, sim);
   requestAnimationFrame(frame);
 }
 
@@ -212,7 +225,7 @@ const lab = {
   step(dt = STEP, n = 1, render = true): void {
     applyInput();
     for (let i = 0; i < n; i++) tick(dt);
-    if (render) { view.render(); hud.update(dt * n, 0); inv.update(dt * n); lootLabels(); }
+    if (render) { view.render(); hud.update(dt * n, 0); inv.update(dt * n); lootLabels(); minimap?.update(dt * n, sim); }
   },
   cast: (i: number, x: number, z: number) => sim.cast(i, x, z),
   move: (x: number, z: number) => { sim.player.target = { x, z }; },
@@ -237,6 +250,8 @@ const lab = {
   inventory: (open?: boolean) => { inv.toggle(open); if (open) inv.render(); },
   /** Mata a un enemigo (para probar el botín). */
   kill: (id: number) => { const e = sim.enemies.find((q) => q.id === id); if (e) sim.damage(e, 1e9); },
+  /** Mapa actual. */
+  map: () => mapa,
   hydraCds: () => sim.hydras[0]?.cds ?? null,
   /** Acerca (<1) o aleja la cámara y la centra en un punto; solo para capturas. */
   zoom: (k: number, x?: number, z?: number) => { view.zoom = k; view.focus = x === undefined ? null : { x, z: z ?? 0 }; },

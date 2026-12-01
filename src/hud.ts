@@ -91,6 +91,18 @@ export class Hud {
     $('help').style.opacity = '1'; this.helpT = 9;
   }
 
+  /** Botón para cambiar de mapa. */
+  setMap(name: string, go: () => void): void {
+    const b = $('mapBtn'); b.textContent = 'Mapa: ' + name;
+    b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); go(); });
+  }
+
+  /** Rótulo al entrar en una zona (se desvanece solo). */
+  zone(name: string): void {
+    const z = $('zone'); z.textContent = name;
+    z.classList.remove('show'); void z.offsetWidth; z.classList.add('show');
+  }
+
   select(i: number): void {
     this.selected = i;
     this.btns.forEach((b, k) => b.classList.toggle('sel', k === i));

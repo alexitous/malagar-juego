@@ -36,6 +36,11 @@
   #dead button{font-size:18px;padding:10px 22px;border-radius:8px;border:2px solid #ffb050;background:#2a1408;color:#ffe0b8}
   #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#07070a;font-size:16px}
   body.shot #hud,body.shot #vignette{display:none}
+  #mapBtn{pointer-events:auto;margin-top:4px;font-size:12px;padding:5px 10px;border-radius:6px;border:1px solid #4a5a6a;background:rgba(8,14,20,.8);color:#b8d8ff}
+  #zone{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-size:clamp(20px,4.5vw,34px);letter-spacing:.12em;color:#e8d2a8;text-shadow:0 0 12px #000,0 2px 4px #000;opacity:0;white-space:nowrap;font-family:Georgia,serif}
+  #zone.show{animation:zone 3.2s ease-out forwards}
+  @keyframes zone{0%{opacity:0;letter-spacing:.3em}15%{opacity:1;letter-spacing:.12em}70%{opacity:1}100%{opacity:0}}
+  #minimap{position:absolute;right:calc(12px + env(safe-area-inset-right));bottom:calc(84px + env(safe-area-inset-bottom));width:min(30vw,150px);border-radius:8px;border:1px solid #3a3a44;background:rgba(0,0,0,.55);display:none}
   #invBtn{position:relative;pointer-events:auto;margin-top:4px;font-size:12px;padding:5px 10px;border-radius:6px;border:1px solid #8a6a30;background:rgba(30,20,8,.8);color:#ffd890}
   #invNew{position:absolute;right:-6px;top:-6px;min-width:16px;height:16px;border-radius:8px;background:#ff7a1a;color:#000;font-size:10px;font-weight:700;line-height:16px;display:none}
   #toasts{position:absolute;left:calc(12px + env(safe-area-inset-left));top:calc(62px + env(safe-area-inset-top));width:min(70vw,330px);display:flex;flex-direction:column;gap:4px}
@@ -71,8 +76,10 @@
 <div id="vignette"></div><div id="hurt"></div>
 <div id="hud">
   <div id="bars"><div class="bar" id="hp"><i></i></div><div class="bar" id="mana"><i></i></div></div>
-  <div id="stats"><b id="kills">0</b> bajas<br><span id="fps"></span><br><span id="build" style="opacity:.5;font-size:10px"></span><br><button id="view">Vista</button><br><button id="invBtn">Equipo (I)<span id="invNew"></span></button></div>
+  <div id="stats"><b id="kills">0</b> bajas<br><span id="fps"></span><br><span id="build" style="opacity:.5;font-size:10px"></span><br><button id="view">Vista</button><br><button id="mapBtn">Mapa</button><br><button id="invBtn">Equipo (I)<span id="invNew"></span></button></div>
   <div id="labels"></div>
+  <div id="zone"></div>
+  <canvas id="minimap"></canvas>
   <div id="toasts"></div>
   <div id="help"></div>
   <div id="name"></div>

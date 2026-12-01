@@ -12,6 +12,26 @@ Controlas a Malagar con vista cenital, llegan oleadas de enemigos y tienes cinco
 5. **Lluvia de meteoritos**: 14 meteoritos caen sobre la zona elegida.
 6. **Hidra de veneno**: como la de fuego (30 s, tres cabezas), pero escupe veneno en parábola: envenena a los que alcanza (9 de daño por segundo durante 5 s y van al 60 % de velocidad) y deja charcos que envenenan a quien los pisa. Prefiere apuntar a los que aún no están envenenados.
 
+### Mapa de la cueva
+El botón **Mapa** cambia entre la calle y la cueva (también con `?mapa=cueva`). La última elección se recuerda.
+- **Trazado** (`src/cave.ts`), diseñado a mano: seis cámaras unidas por diez túneles con varios bucles, para poder rodear a los enemigos.
+  - **Boca de la cueva**: donde empiezas, con un rayo de luna que entra por una grieta del techo.
+  - **Gruta de cristal**: cristales azules y morados.
+  - **Río de lava**: se cruza por dos puentes de roca.
+  - **Lago negro**: setas luminosas en la orilla.
+  - **Osario**: huesos, calaveras y braseros de fuego verde.
+  - **Gran caverna**: columnas y braseros.
+- **Colisión**: los bordes salen irregulares a partir de una rejilla de 0,5 m. Un campo de distancias impide pisar la roca, la lava y el agua.
+- **Enemigos**: siguen un campo de flujo (Dijkstra sobre la rejilla, recalculado como mucho 4 veces por segundo) que los lleva por el centro de los túneles. Salen de madrigueras a entre 16 y 48 m de camino del jugador, fuera de la vista.
+- **Vista** (`src/caveview.ts`): todo se genera al cargar.
+  - El relieve es un campo de alturas con textura de roca y suelo proyectada en tres ejes.
+  - Las paredes y rocas sueltas llevan la luz de antorchas, cristales, setas, lava y luna horneada por vértice, con sombras contra el relieve.
+  - El techo con estalactitas solo se ve en tercera persona. Desde arriba, lo que tapa al personaje se deshace en un tramado.
+  - La lava y el lago son sombreadores animados.
+  - La cámara de tercera persona no se mete en la roca.
+- Hay un minimapa con niebla de guerra y un rótulo con el nombre de la zona al entrar en cada cámara (`src/minimap.ts`).
+- Texturas de Poly Haven (CC0): `cliff_side` para las paredes y `rock_ground_02` para el suelo. `tools/cueva.mjs` saca capturas de cada zona y comprueba el presupuesto de dibujo.
+
 ### Botín y equipo
 - Los enemigos sueltan objetos al morir: el necrófago un 20 % de las veces y el bruto un 70 %, y el bruto da mejor rareza. Cada objeto cae con una columna de luz del color de su rareza: gris común, azul mágico, amarillo raro, naranja legendario.
 - Se recogen al pasar por encima. Si el hueco está vacío, el objeto se equipa solo; si no, va a la mochila (20 plazas).

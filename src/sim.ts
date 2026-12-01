@@ -15,6 +15,7 @@ import calle from './calle.json';
 /** Zona jugable de la calle: |x| <= STREET.x y |z| <= STREET.z (la calle corre a lo largo de x). */
 export const STREET: { x: number; z: number } = calle.bounds;
 
+import { Cave, PLAYER_START } from './cave';
 import { Item, Slot, SLOTS, Stats, emptyStats, makeItem, rollRarity, sumStats } from './loot';
 
 export interface SpellDef { id: string; name: string; mana: number; cd: number; range: number }
@@ -154,9 +155,18 @@ export class Sim {
   stats: Stats = emptyStats();
   private bagFullT = 0;
 
-  constructor(public seed = 1) {
+  /** Mapa de cueva (null = la calle). */
+  cave: Cave | null;
+  private flowT = 0;
+
+  constructor(public seed = 1, cave: Cave | null = null) {
     this.rnd = mulberry32(seed);
-    this.pillars = makePillars();
+    this.cave = cave;
+    this.pillars = cave ? [] : makePillars();
+    if (cave) {
+      this.bounds = { ...cave.bounds };
+      this.player.x = PLAYER_START.x; this.player.z = PLAYER_START.z; this.player.yaw = Math.PI;
+    }
   }
 
   drainEvents(): SimEvent[] {
@@ -191,6 +201,20 @@ export class Sim {
       this.events.push({ type: 'death', x: e.x, z: e.z, kind: e.kind });
       if (this.rnd() < (e.kind === 1 ? 0.7 : 0.2)) this.dropItem(e.x, e.z, rollRarity(this.rnd, e.kind === 1));
     }
+  }
+
+  /** En la cueva los enemigos salen de madrigueras a cierta distancia de camino del jugador, fuera de la vista. */
+  private spawnInCave(): void {
+    const c = this.cave!, p = this.player;
+    c.updateFlow(p.x, p.z);
+    const ok = c.burrows.filter((b) => {
+      const d = c.flow[c.cellOf(b.x, b.z)];
+      return d > 16 && d < 48 && Math.hypot(b.x - p.x, b.z - p.z) > 11;
+    });
+    const list = ok.length ? ok : c.burrows;
+    const b = list[Math.floor(this.rnd() * list.length)];
+    const e = this.spawnEnemy(this.rnd() < 0.2 ? 1 : 0, b.x + (this.rnd() - 0.5), b.z + (this.rnd() - 0.5));
+    c.collide(e, e.radius);
   }
 
   /** Deja un objeto en el suelo (nivel según el tiempo de partida). */
@@ -269,7 +293,8 @@ export class Sim {
     if (d < 0.001) { dx = Math.sin(p.yaw); dz = Math.cos(p.yaw); d = 1; } else { dx /= d; dz /= d; }
     const dist = Math.hypot(tx - p.x, tz - p.z);
     const reach = def.range > 0 ? Math.min(dist, def.range) : dist;
-    const px = p.x + dx * reach, pz = p.z + dz * reach;
+    let px = p.x + dx * reach, pz = p.z + dz * reach;
+    if (this.cave && (def.id === 'hydra' || def.id === 'venom' || def.id === 'meteors')) ({ x: px, z: pz } = this.cave.nearestWalkable(px, pz, p.x, p.z));
     p.mana -= def.mana;
     this.cds[i] = def.cd * (1 - this.stats.haste / 100);
     p.yaw = Math.atan2(dx, dz);
@@ -324,6 +349,7 @@ export class Sim {
         o.z = c.z + (dz / d) * min;
       }
     }
+    if (this.cave) this.cave.collide(o, radius);
     const b = this.bounds;
     o.x = Math.max(-b.x, Math.min(b.x, o.x));
     o.z = Math.max(-b.z, Math.min(b.z, o.z));
@@ -388,6 +414,7 @@ export class Sim {
       const want = Math.min(40, 6 + Math.floor(this.time / 10));
       if (this.spawnT <= 0 && alive < want) {
         this.spawnT = 0.7;
+        if (this.cave) { this.spawnInCave(); } else {
         // llegan por la calle, desde uno de los dos extremos, fuera de la vista
         const bd = this.bounds;
         const d = 19 + this.rnd() * 6;
@@ -396,10 +423,12 @@ export class Sim {
         x = Math.max(-bd.x + 1, Math.min(bd.x - 1, x));
         const z = (this.rnd() * 2 - 1) * (bd.z - 0.8);
         this.spawnEnemy(this.rnd() < 0.2 ? 1 : 0, x, z);
+        }
       }
     }
 
     // --- enemigos ---
+    if (this.cave && !p.dead) { this.flowT -= dt; if (this.flowT <= 0) { this.cave.updateFlow(p.x, p.z); this.flowT = 0.25; } }
     for (const e of this.enemies) {
       e.flash = Math.max(0, e.flash - dt);
       if (e.dead) { e.deathT += dt; e.atk = e.moving = false; continue; }
@@ -415,7 +444,9 @@ export class Sim {
       e.atk = !p.dead && d <= reach; e.moving = !p.dead && d > reach;
       if (!p.dead && d > reach) {
         const sp = e.speed * (e.poison > 0 ? POISON_SLOW : 1);
-        e.x += (dx / d) * sp * dt; e.z += (dz / d) * sp * dt;
+        let mx = dx / d, mz = dz / d;
+        if (this.cave) { [mx, mz] = this.cave.steer(e.x, e.z, p.x, p.z, e.radius); e.yaw = Math.atan2(mx, mz); }
+        e.x += mx * sp * dt; e.z += mz * sp * dt;
         e.walk += sp * dt;
       } else if (!p.dead) {
         e.atkT -= dt;
@@ -466,7 +497,7 @@ export class Sim {
         w.nextTrail += 1.2;
       }
     }
-    this.walls = this.walls.filter((w) => w.dist < w.maxDist && Math.abs(w.x) < this.bounds.x + 6 && Math.abs(w.z) < this.bounds.z + 8);
+    this.walls = this.walls.filter((w) => w.dist < w.maxDist && (!this.cave || this.cave.dist(w.x, w.z) > -0.8) && Math.abs(w.x) < this.bounds.x + 6 && Math.abs(w.z) < this.bounds.z + 8);
 
     // --- tornados: avanzan en zigzag ---
     for (const t of this.tornados) {
@@ -475,6 +506,7 @@ export class Sim {
       t.lat = 3.2 * tri(t.s / 9) * (t.mir ?? 1);
       t.x = t.ox + t.dx * t.s - t.dz * t.lat;
       t.z = t.oz + t.dz * t.s + t.dx * t.lat;
+      if (this.cave && this.cave.dist(t.x, t.z) < -1) t.t = t.life;
       for (const e of this.enemies) {
         if (e.dead) continue;
         const dx = t.x - e.x, dz = t.z - e.z;
